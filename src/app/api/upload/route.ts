@@ -1,96 +1,86 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const rateLimit = new Map<string, { count: number; timestamp: number }>();
+import {
+  checkRateLimit,
+  getClientIp,
+  validateUploadedImage,
+  verifySameOrigin,
+} from '@/lib/security';
+import {
+  createSupabaseForRequest,
+  recordAuditLog,
+  requireAdmin,
+} from '@/lib/supabase/server';
 
 export async function POST(req: Request) {
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
+  }
+
+  const limit = checkRateLimit(`upload:${getClientIp(req)}`, 15, 60_000);
+  if (!limit.allowed) {
+    return NextResponse.json({ error: 'Too many upload attempts. Please wait.' }, { status: 429 });
+  }
+
   try {
-    // 1. Rate Limiting
-    const ip = req.headers.get('x-forwarded-for') || 'unknown';
-    const now = Date.now();
-    const windowMs = 60 * 1000; // 1 minute
-    const maxRequests = 10;
-
-    const rateData = rateLimit.get(ip) || { count: 0, timestamp: now };
-    if (now - rateData.timestamp > windowMs) {
-      rateData.count = 1;
-      rateData.timestamp = now;
-    } else {
-      rateData.count++;
-      if (rateData.count > maxRequests) {
-        return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
-      }
-    }
-    rateLimit.set(ip, rateData);
-
-    // 2. Auth Check
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-    const supabase = createClient(supabaseUrl, supabaseKey);
-
-    const { data: { user }, error: authError } = await supabase.auth.getUser(authHeader.replace('Bearer ', ''));
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    // 3. Parse file
     const formData = await req.formData();
-    const file = formData.get('file') as File;
-    const orderId = formData.get('order_id') as string;
+    const file = formData.get('file') as File | null;
+    const purpose = String(formData.get('purpose') || 'payment-proof');
 
-    if (!file || !orderId) {
-      return NextResponse.json({ error: 'Missing file or order ID' }, { status: 400 });
+    if (!file) {
+      return NextResponse.json({ error: 'No image file received.' }, { status: 400 });
     }
 
-    // Ensure order belongs to user
-    const { data: order, error: orderError } = await supabase
-      .from('orders')
-      .select('id')
-      .eq('id', orderId)
-      .eq('user_id', user.id)
-      .single();
-
-    if (orderError || !order) {
-      return NextResponse.json({ error: 'Order not found or unauthorized' }, { status: 404 });
+    const validated = await validateUploadedImage(file);
+    if (!validated.ok || !validated.buffer || !validated.extension) {
+      return NextResponse.json({ error: validated.error || 'Invalid image' }, { status: 400 });
     }
 
-    // 4. Upload to Supabase Storage
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${orderId}-${Date.now()}.${fileExt}`;
-    
-    // We use service role key for uploading to a private bucket if needed, 
-    // but the RLS policy allows users to insert into 'payment-proofs' 
-    // so anon key with user's JWT is fine.
-    const { data: uploadData, error: uploadError } = await supabase.storage
+    // Product & store assets require verified Admin privileges
+    if (purpose === 'product-asset' || purpose === 'store-asset') {
+      const auth = await requireAdmin(req);
+      if (!auth.ok) {
+        return NextResponse.json({ error: auth.error }, { status: auth.status });
+      }
+
+      const folder = purpose === 'store-asset' ? 'store' : 'products';
+      const filePath = `${folder}/${crypto.randomUUID()}.${validated.extension}`;
+
+      const { error: uploadError } = await auth.supabase.storage
+        .from('veloura-assets')
+        .upload(filePath, validated.buffer, {
+          contentType: validated.contentType,
+          cacheControl: '3600',
+          upsert: false,
+        });
+
+      if (uploadError) {
+        return NextResponse.json({ error: uploadError.message }, { status: 500 });
+      }
+
+      const { data: pub } = auth.supabase.storage.from('veloura-assets').getPublicUrl(filePath);
+      await recordAuditLog(auth.supabase, auth.user, 'UPLOAD_ASSET', 'storage', filePath, { purpose });
+      return NextResponse.json({ success: true, url: pub.publicUrl, path: filePath });
+    }
+
+    // Payment proofs go into private payment-proofs bucket (with fallback path if bucket missing)
+    const { supabase } = await createSupabaseForRequest(req);
+    const fileName = `proofs/${crypto.randomUUID()}.${validated.extension}`;
+
+    const { error: proofError } = await supabase.storage
       .from('payment-proofs')
-      .upload(fileName, file, {
+      .upload(fileName, validated.buffer, {
+        contentType: validated.contentType,
         cacheControl: '3600',
-        upsert: false
+        upsert: false,
       });
 
-    if (uploadError) {
-      return NextResponse.json({ error: uploadError.message }, { status: 500 });
+    if (proofError) {
+      return NextResponse.json({ error: proofError.message }, { status: 500 });
     }
 
-    // 5. Update Order with payment proof URL
-    const { data: publicUrlData } = supabase.storage
-      .from('payment-proofs')
-      .getPublicUrl(fileName); // or get signed URL if private
-
-    await supabase
-      .from('orders')
-      .update({ payment_proof: fileName })
-      .eq('id', orderId);
-
-    return NextResponse.json({ success: true, path: fileName });
-
-  } catch (error: any) {
-    console.error('API Error:', error);
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json({ success: true, url: fileName, path: fileName });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Upload failed';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

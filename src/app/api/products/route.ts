@@ -1,112 +1,176 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-// Helper to get supabase client with auth
-const getSupabaseWithAuth = (req: Request) => {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-  return createClient(supabaseUrl, supabaseKey, {
-    global: {
-      headers: {
-        Authorization: req.headers.get('Authorization') || '',
-      },
-    },
-  });
-};
+import {
+  checkRateLimit,
+  getClientIp,
+  productCreateSchema,
+  productUpdateSchema,
+  verifySameOrigin,
+} from '@/lib/security';
+import {
+  createSupabaseForRequest,
+  recordAuditLog,
+  requireAdmin,
+} from '@/lib/supabase/server';
+import { z } from 'zod';
 
 export async function GET(req: Request) {
   try {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-    const supabase = createClient(supabaseUrl, supabaseKey);
-
+    const { supabase } = await createSupabaseForRequest(req);
     const { searchParams } = new URL(req.url);
     const category = searchParams.get('category');
+    const search = searchParams.get('search')?.trim();
+    const includeInactive = searchParams.get('includeInactive') === 'true';
 
-    let query = supabase.from('products').select(`
-      *,
-      product_images ( image_url, type )
-    `);
+    let query = supabase
+      .from('products')
+      .select('*')
+      .order('created_at', { ascending: false });
 
-    if (category) {
-      query = query.eq('category_id', category);
+    if (!includeInactive) {
+      query = query.eq('is_active', true);
+    }
+    if (category && category !== 'All') {
+      query = query.eq('category', category);
+    }
+    if (search) {
+      query = query.ilike('name', `%${search.replace(/[%_]/g, '')}%`);
     }
 
     const { data, error } = await query;
-    if (error) throw error;
-
-    return NextResponse.json(data);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    return NextResponse.json(data || []);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to load products';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
-  try {
-    const supabase = getSupabaseWithAuth(req);
-    
-    // Server-side validation is handled by Supabase RLS (only admin can insert)
-    // But we can also double check role if we want to return a nicer 403
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
+  }
 
-    const { data: profile } = await supabase.from('users').select('role').eq('id', user.id).single();
-    if (profile?.role !== 'admin') {
-      return NextResponse.json({ error: 'Forbidden: Admins only' }, { status: 403 });
+  const limit = checkRateLimit(`admin-products:${getClientIp(req)}`, 30, 60_000);
+  if (!limit.allowed) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
+  }
+
+  const auth = await requireAdmin(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  try {
+    const raw = await req.json();
+    const parsed = productCreateSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Invalid product payload' },
+        { status: 400 }
+      );
     }
 
-    const body = await req.json();
-    const { data, error } = await supabase.from('products').insert(body).select().single();
-    
-    if (error) throw error;
-    return NextResponse.json(data);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const { data, error } = await auth.supabase
+      .from('products')
+      .insert(parsed.data)
+      .select()
+      .single();
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+
+    await recordAuditLog(auth.supabase, auth.user, 'CREATE_PRODUCT', 'product', data.id, {
+      name: data.name,
+      price: data.price,
+    });
+
+    return NextResponse.json(data, { status: 201 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to create product';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function PATCH(req: Request) {
-  try {
-    const supabase = getSupabaseWithAuth(req);
-    
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
+  }
 
-    const { data: profile } = await supabase.from('users').select('role').eq('id', user.id).single();
-    if (profile?.role !== 'admin') {
-      return NextResponse.json({ error: 'Forbidden: Admins only' }, { status: 403 });
+  const limit = checkRateLimit(`admin-products:${getClientIp(req)}`, 40, 60_000);
+  if (!limit.allowed) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
+  }
+
+  const auth = await requireAdmin(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  try {
+    const raw = await req.json();
+    const parsed = productUpdateSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Invalid product update payload' },
+        { status: 400 }
+      );
     }
 
-    const body = await req.json();
-    const { id, ...updates } = body;
-    
-    const { data, error } = await supabase.from('products').update(updates).eq('id', id).select().single();
-    if (error) throw error;
+    const { id, ...updates } = parsed.data;
+    const { data, error } = await auth.supabase
+      .from('products')
+      .update({ ...updates, updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+
+    await recordAuditLog(auth.supabase, auth.user, 'UPDATE_PRODUCT', 'product', id, updates);
     return NextResponse.json(data);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to update product';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function DELETE(req: Request) {
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
+  }
+
+  const limit = checkRateLimit(`admin-products:${getClientIp(req)}`, 30, 60_000);
+  if (!limit.allowed) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
+  }
+
+  const auth = await requireAdmin(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
   try {
-    const supabase = getSupabaseWithAuth(req);
-    
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-    const { data: profile } = await supabase.from('users').select('role').eq('id', user.id).single();
-    if (profile?.role !== 'admin') {
-      return NextResponse.json({ error: 'Forbidden: Admins only' }, { status: 403 });
-    }
-
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
-    
-    const { error } = await supabase.from('products').delete().eq('id', id);
-    if (error) throw error;
+    const idCheck = z.string().uuid('Invalid product ID').safeParse(id);
+    if (!idCheck.success) {
+      return NextResponse.json({ error: 'Valid product ID is required' }, { status: 400 });
+    }
+
+    const { error } = await auth.supabase.from('products').delete().eq('id', idCheck.data);
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+
+    await recordAuditLog(auth.supabase, auth.user, 'DELETE_PRODUCT', 'product', idCheck.data);
     return NextResponse.json({ success: true });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to delete product';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

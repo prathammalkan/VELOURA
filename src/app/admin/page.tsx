@@ -1,316 +1,328 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  BarChart3,
+  Lock,
+  LogOut,
+  Package,
+  RefreshCw,
+  Settings,
+  ShieldCheck,
+  ShoppingBag,
+  Tag,
+  Users,
+} from 'lucide-react';
 import Section from '@/components/ui/Section';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
-import { useOrderStore, useProductStore, useAuthStore } from '@/lib/store';
-import { uploadImage } from '@/lib/supabase/storage';
-import Image from 'next/image';
+import AdminAnalytics from '@/components/admin/AdminAnalytics';
+import AdminOrders from '@/components/admin/AdminOrders';
+import AdminProducts from '@/components/admin/AdminProducts';
+import AdminMarketingAndUsers from '@/components/admin/AdminMarketingAndUsers';
+import AdminSettingsAndAudit from '@/components/admin/AdminSettingsAndAudit';
+import { useAuthStore, useProductStore, useSettingsStore, useToastStore } from '@/lib/store';
+import type {
+  AdminAuditLog,
+  Category,
+  Coupon,
+  NewsletterSubscriber,
+  Order,
+  Product,
+  Review,
+  StoreSettings,
+  UserProfile,
+} from '@/lib/types';
 
-export default function Admin() {
-  // Auth state
-  const { user, login, logout, loading: authLoading } = useAuthStore();
-  const [loginId, setLoginId] = useState('');
+type AdminTab = 'dashboard' | 'orders' | 'products' | 'marketing' | 'users' | 'settings';
+
+export default function AdminPage() {
+  const { user, session, login, logout, loading: authLoading, getAccessToken } = useAuthStore();
+  const fetchPublicProducts = useProductStore((s) => s.fetchProducts);
+  const { settings, setSettings } = useSettingsStore();
+  const pushToast = useToastStore((s) => s.push);
+
+  const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  // Admin state
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const { orders, fetchOrders, updateOrderStatus, loading: ordersLoading } = useOrderStore();
-  const { products, addProduct, updateProduct, deleteProduct, fetchProducts, loading: productsLoading } = useProductStore();
+  const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
+  const [loadingOverview, setLoadingOverview] = useState(false);
 
-  // New product form
-  const [newProduct, setNewProduct] = useState({ name: '', price: '', category: '', description: '', image: '' });
-  const [newImageFile, setNewImageFile] = useState<File | null>(null);
-  const [isAdding, setIsAdding] = useState(false);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [subscribers, setSubscribers] = useState<NewsletterSubscriber[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [adminSettings, setAdminSettings] = useState<StoreSettings>(settings);
 
-  // Edit product state
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', price: '', category: '', description: '', image: '' });
-  const [editImageFile, setEditImageFile] = useState<File | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const editFileInputRef = useRef<HTMLInputElement>(null);
+  const token = session?.access_token || null;
 
-  // Fetch data if admin
-  useEffect(() => {
-    if (user?.is_admin) {
-      fetchOrders();
-      fetchProducts();
+  const loadAdminOverview = useCallback(async () => {
+    const accessToken = await getAccessToken();
+    if (!accessToken) return;
+    setLoadingOverview(true);
+    try {
+      const res = await fetch('/api/admin/overview', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setOrders(data.orders || []);
+        setProducts(data.products || []);
+        setCategories(data.categories || []);
+        setCoupons(data.coupons || []);
+        setUsers(data.users || []);
+        setReviews(data.reviews || []);
+        setSubscribers(data.subscribers || []);
+        setAuditLogs(data.auditLogs || []);
+        if (data.settings) {
+          setAdminSettings(data.settings);
+          setSettings(data.settings);
+        }
+      } else {
+        const err = await res.json().catch(() => ({}));
+        pushToast(err.error || 'Could not load admin overview', 'error');
+      }
+    } finally {
+      setLoadingOverview(false);
     }
-  }, [user]);
+  }, [getAccessToken, pushToast, setSettings]);
 
-  const handleLogin = async () => {
+  useEffect(() => {
+    if (!user?.is_admin) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) void loadAdminOverview();
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [user, loadAdminOverview]);
+
+  const handleRefreshAll = async () => {
+    await Promise.all([loadAdminOverview(), fetchPublicProducts(true)]);
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
     setLoginError('');
     setIsLoggingIn(true);
-    const { error } = await login(loginId, loginPassword);
+    const { error } = await login(loginEmail.trim(), loginPassword);
     setIsLoggingIn(false);
+
     if (error) {
       setLoginError(error);
+      return;
+    }
+    const currentUser = useAuthStore.getState().user;
+    if (!currentUser?.is_admin) {
+      setLoginError('Access denied. Administrator clearance is required.');
+      await logout();
     } else {
-      const currentUser = useAuthStore.getState().user;
-      if (!currentUser?.is_admin) {
-        setLoginError('Unauthorized. You do not have admin privileges.');
-        logout();
-      }
+      pushToast('Authenticated to Admin Command Center');
     }
   };
 
-  const handleAddProduct = async () => {
-    if (!newProduct.name || !newProduct.price) return;
-    setIsAdding(true);
-    
-    let imageUrl = newProduct.image;
-    if (newImageFile) {
-      const { url, error } = await uploadImage(newImageFile);
-      if (error) {
-        alert('Image upload failed: ' + error);
-        setIsAdding(false);
-        return;
-      }
-      if (url) imageUrl = url;
-    }
+  if (authLoading) {
+    return (
+      <Section className="py-20 text-center">
+        <p className="text-secondary">Verifying security clearance...</p>
+      </Section>
+    );
+  }
 
-    await addProduct({
-      name: newProduct.name,
-      price: Number(newProduct.price),
-      category: newProduct.category || 'Uncategorized',
-      description: newProduct.description || '',
-      image: imageUrl || ''
-    });
-    
-    setNewProduct({ name: '', price: '', category: '', description: '', image: '' });
-    setNewImageFile(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    setIsAdding(false);
-  };
-
-  const handleStartEdit = (product: any) => {
-    setEditingId(product.id);
-    setEditForm({
-      name: product.name,
-      price: String(product.price),
-      category: product.category || '',
-      description: product.description || '',
-      image: product.image || ''
-    });
-    setEditImageFile(null);
-  };
-
-  const handleSaveEdit = async (id: string) => {
-    setIsSaving(true);
-    let imageUrl = editForm.image;
-    if (editImageFile) {
-      const { url, error } = await uploadImage(editImageFile);
-      if (error) {
-        alert('Image upload failed: ' + error);
-        setIsSaving(false);
-        return;
-      }
-      if (url) imageUrl = url;
-    }
-
-    await updateProduct(id, {
-      name: editForm.name,
-      price: Number(editForm.price),
-      category: editForm.category,
-      description: editForm.description,
-      image: imageUrl
-    });
-    setEditingId(null);
-    setIsSaving(false);
-  };
-
-  if (authLoading) return <Section className="py-16 text-center"><p>Loading...</p></Section>;
-
-  // ─── Login Screen ───
+  // ─── Admin Login Gate ──────────────────────────────────────────────────────
   if (!user || !user.is_admin) {
     return (
       <Section className="py-16">
-        <div className='max-w-md mx-auto bg-white p-10 rounded-2xl border border-blush/30 shadow-sm'>
-          <h2 className="font-heading text-3xl mb-2 text-center text-primary">Admin Login</h2>
-          <p className="text-center text-secondary text-sm mb-8">Authorized personnel only</p>
+        <div className="max-w-md mx-auto bg-white p-8 sm:p-10 rounded-3xl border border-blush/30 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-gold/15 text-gold flex items-center justify-center mx-auto mb-5">
+            <Lock className="w-6 h-6" />
+          </div>
+          <h1 className="font-heading text-3xl mb-2 text-center text-primary">Admin Command Center</h1>
+          <p className="text-center text-secondary text-sm mb-8">
+            JWT &amp; Row-Level Security protected portal
+          </p>
 
-          {loginError && <p className="text-red-500 text-sm mb-4 text-center bg-red-50 p-3 rounded-xl">{loginError}</p>}
+          {loginError && (
+            <p className="text-red-600 text-sm mb-4 text-center bg-red-50 border border-red-100 p-3 rounded-xl">
+              {loginError}
+            </p>
+          )}
 
-          <Input
-            placeholder='Email Address'
-            value={loginId}
-            onChange={(e: any) => setLoginId(e.target.value)}
-            className='mb-4'
-          />
-          <Input
-            placeholder='Password'
-            type='password'
-            value={loginPassword}
-            onChange={(e: any) => setLoginPassword(e.target.value)}
-            className='mb-6'
-          />
-          <Button className='w-full' onClick={handleLogin} disabled={isLoggingIn}>
-            {isLoggingIn ? 'Verifying...' : 'Login'}
-          </Button>
+          <form onSubmit={handleLogin} className="space-y-4">
+            <Input
+              label="Administrator Email"
+              placeholder="admin@veloura.com"
+              type="email"
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
+              required
+            />
+            <Input
+              label="Password"
+              placeholder="••••••••"
+              type="password"
+              value={loginPassword}
+              onChange={(e) => setLoginPassword(e.target.value)}
+              required
+            />
+            <Button type="submit" className="w-full" disabled={isLoggingIn}>
+              {isLoggingIn ? 'Verifying Clearance...' : 'Authorize & Enter'}
+            </Button>
+          </form>
         </div>
       </Section>
     );
   }
 
-  // ─── Admin Dashboard ───
+  const navItems: Array<{ id: AdminTab; label: string; icon: typeof BarChart3 }> = [
+    { id: 'dashboard', label: 'Overview & Analytics', icon: BarChart3 },
+    { id: 'orders', label: `Orders & Payments (${orders.length})`, icon: ShoppingBag },
+    { id: 'products', label: `Catalog & Stock (${products.length})`, icon: Package },
+    { id: 'marketing', label: 'Coupons & Reviews', icon: Tag },
+    { id: 'users', label: `Customers & RBAC (${users.length})`, icon: Users },
+    { id: 'settings', label: 'Settings & Audit', icon: Settings },
+  ];
+
   return (
-    <Section className="py-12">
-      <div className="flex flex-col md:flex-row gap-8 min-h-[60vh]">
+    <div className="max-w-7xl mx-auto px-4 sm:px-8 py-10">
+      <div className="flex flex-col lg:flex-row gap-8 min-h-[70vh]">
         {/* Sidebar */}
-        <div className="w-full md:w-1/4">
-          <div className="bg-ivory p-6 rounded-2xl border border-blush/30 sticky top-24">
-            <h3 className="font-heading text-xl mb-6 text-primary border-b border-blush/30 pb-4">Admin Panel</h3>
-            <div className="flex flex-col gap-2">
-              <button onClick={() => setActiveTab('dashboard')} className={`text-left px-4 py-3 rounded-xl transition-colors ${activeTab === 'dashboard' ? 'bg-gold text-white' : 'hover:bg-blush/20 text-secondary'}`}>Overview</button>
-              <button onClick={() => setActiveTab('orders')} className={`text-left px-4 py-3 rounded-xl transition-colors ${activeTab === 'orders' ? 'bg-gold text-white' : 'hover:bg-blush/20 text-secondary'}`}>Manage Orders</button>
-              <button onClick={() => setActiveTab('products')} className={`text-left px-4 py-3 rounded-xl transition-colors ${activeTab === 'products' ? 'bg-gold text-white' : 'hover:bg-blush/20 text-secondary'}`}>Inventory</button>
-              <button onClick={() => logout()} className="text-left px-4 py-3 rounded-xl transition-colors text-red-400 hover:bg-red-50 mt-4">Logout</button>
+        <aside className="w-full lg:w-68 flex-shrink-0">
+          <div className="bg-white p-5 rounded-3xl border border-blush/30 shadow-sm sticky top-24 space-y-5">
+            <div className="border-b border-blush/20 pb-4">
+              <div className="flex items-center gap-2 text-gold text-xs uppercase tracking-widest font-semibold mb-1">
+                <ShieldCheck className="w-4 h-4" /> Admin Verified
+              </div>
+              <h2 className="font-heading text-xl text-primary truncate">{user.name}</h2>
+              <p className="text-xs text-secondary truncate">{user.email}</p>
+            </div>
+
+            <nav className="flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm whitespace-nowrap transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-gold text-white font-medium shadow-xs'
+                        : 'text-secondary hover:bg-blush/20 hover:text-primary'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 flex-shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="pt-3 border-t border-blush/20 flex flex-col gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                className="w-full"
+                onClick={handleRefreshAll}
+                disabled={loadingOverview}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`} />
+                {loadingOverview ? 'Syncing...' : 'Sync Live Data'}
+              </Button>
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-medium text-red-500 hover:bg-red-50 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Sign Out
+              </button>
             </div>
           </div>
-        </div>
+        </aside>
 
-        {/* Content */}
-        <div className="w-full md:w-3/4">
-          {/* ─── Dashboard Overview ─── */}
+        {/* Main Workspace */}
+        <div className="flex-1 min-w-0">
           {activeTab === 'dashboard' && (
-            <div>
-              <h2 className='font-heading text-3xl mb-6 text-primary'>Admin Overview</h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-                <div className="bg-white p-6 rounded-2xl border border-blush/30 shadow-sm">
-                  <h4 className="text-secondary mb-2">Total Revenue</h4>
-                  <p className="text-3xl font-heading text-primary">₹{orders.reduce((a, o) => a + (o.total || 0), 0).toLocaleString()}</p>
-                </div>
-                <div className="bg-white p-6 rounded-2xl border border-blush/30 shadow-sm">
-                  <h4 className="text-secondary mb-2">Pending Orders</h4>
-                  <p className="text-3xl font-heading text-primary">{orders.filter(o => o.status === 'Pending Verification').length}</p>
-                </div>
-                <div className="bg-white p-6 rounded-2xl border border-blush/30 shadow-sm">
-                  <h4 className="text-secondary mb-2">Total Products</h4>
-                  <p className="text-3xl font-heading text-primary">{products.length}</p>
-                </div>
-              </div>
-            </div>
+            <AdminAnalytics
+              orders={orders}
+              products={products}
+              users={users}
+              onNavigateTab={(t) => setActiveTab(t as AdminTab)}
+            />
           )}
 
-          {/* ─── Manage Orders ─── */}
           {activeTab === 'orders' && (
-            <div>
-              <h3 className='font-heading text-2xl mb-6'>Manage Orders</h3>
-              {ordersLoading ? <p>Loading orders...</p> : orders.length === 0 ? <p className='text-secondary'>No orders yet.</p> : (
-                <div className='flex flex-col gap-4'>
-                  {orders.map(o => (
-                    <div key={o.id} className='bg-white border border-pink-50 p-6 rounded-[16px] flex flex-col md:flex-row justify-between items-start md:items-center shadow-sm gap-4 hover:shadow-md transition-shadow'>
-                      <div>
-                        <p className='font-bold text-lg text-primary'>Order #{o.id.split('-')[0]}</p>
-                        <p className='text-secondary text-sm'>{new Date(o.created_at).toLocaleDateString()} | ₹{o.total}</p>
-                        <p className='text-xs mt-2 text-secondary'>User: {o.user_id || 'Guest'}</p>
-                        <div className='mt-3'>
-                          <p className='text-sm font-medium'>Items:</p>
-                          <ul className='text-xs text-secondary list-disc pl-4'>
-                            {(o.items || []).map((i: any, idx: number) => (
-                              <li key={idx}>{i.quantity}x {i.name}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
-                      <div className='flex items-center gap-4'>
-                        <select value={o.status} onChange={(e) => updateOrderStatus(o.id, e.target.value)} className='bg-ivory border border-pink-100 rounded-[8px] px-3 py-2 text-sm focus:outline-none focus:border-gold'>
-                          <option value='Pending Verification'>Pending Verification</option>
-                          <option value='Verified'>Verified</option>
-                          <option value='Shipped'>Shipped</option>
-                          <option value='Delivered'>Delivered</option>
-                        </select>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <AdminOrders
+              orders={orders}
+              token={token}
+              onRefresh={handleRefreshAll}
+              onToast={pushToast}
+            />
           )}
 
-          {/* ─── Inventory / Products ─── */}
           {activeTab === 'products' && (
-            <div>
-              <h3 className='font-heading text-2xl mb-6'>Add New Product</h3>
-              <div className='flex flex-col gap-4 mb-12 bg-white p-6 rounded-2xl border border-blush/30 shadow-sm'>
-                <div className='flex flex-col md:flex-row gap-4'>
-                  <Input placeholder='Product Name' value={newProduct.name} onChange={(e: any) => setNewProduct({ ...newProduct, name: e.target.value })} className="flex-1" />
-                  <Input placeholder='Price (₹)' type='number' value={newProduct.price} onChange={(e: any) => setNewProduct({ ...newProduct, price: e.target.value })} className="w-32" />
-                  <Input placeholder='Category' value={newProduct.category} onChange={(e: any) => setNewProduct({ ...newProduct, category: e.target.value })} className="w-48" />
-                </div>
-                <div className="flex gap-4 items-center">
-                  <Input placeholder='Image URL (or upload below)' value={newProduct.image} onChange={(e: any) => setNewProduct({ ...newProduct, image: e.target.value })} className="flex-1" />
-                  <span className="text-secondary text-sm">OR</span>
-                  <input type="file" accept="image/*" ref={fileInputRef} onChange={(e) => setNewImageFile(e.target.files?.[0] || null)} className="text-sm text-secondary file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blush/20 file:text-primary hover:file:bg-blush/30" />
-                </div>
-                <textarea
-                  placeholder='Product description...'
-                  value={newProduct.description}
-                  onChange={(e) => setNewProduct({ ...newProduct, description: e.target.value })}
-                  className='w-full bg-ivory border border-pink-100 rounded-[12px] px-4 py-3 text-primary placeholder-secondary/50 focus:outline-none focus:border-gold resize-none h-24'
-                />
-                <Button onClick={handleAddProduct} className='self-end' disabled={isAdding}>{isAdding ? 'Adding...' : 'Add Product'}</Button>
-              </div>
+            <AdminProducts
+              products={products}
+              categories={categories}
+              token={token}
+              onRefresh={handleRefreshAll}
+              onToast={pushToast}
+            />
+          )}
 
-              <h3 className='font-heading text-2xl mb-6'>Inventory</h3>
-              {productsLoading ? <p>Loading products...</p> : (
-                <div className='flex flex-col gap-4'>
-                  {products.map(p => (
-                    <div key={p.id} className='bg-white border border-pink-50 p-6 rounded-[16px] shadow-sm hover:shadow-md transition-shadow'>
-                      {editingId === p.id ? (
-                        /* ── Editing Mode ── */
-                        <div className='flex flex-col gap-4'>
-                          <div className='flex flex-col md:flex-row gap-4'>
-                            <Input placeholder='Name' value={editForm.name} onChange={(e: any) => setEditForm({ ...editForm, name: e.target.value })} className="flex-1" />
-                            <Input placeholder='Price' type='number' value={editForm.price} onChange={(e: any) => setEditForm({ ...editForm, price: e.target.value })} className="w-32" />
-                            <Input placeholder='Category' value={editForm.category} onChange={(e: any) => setEditForm({ ...editForm, category: e.target.value })} className="w-48" />
-                          </div>
-                          <div className="flex gap-4 items-center">
-                            <Input placeholder='Image URL' value={editForm.image} onChange={(e: any) => setEditForm({ ...editForm, image: e.target.value })} className="flex-1" />
-                            <span className="text-secondary text-sm">OR</span>
-                            <input type="file" accept="image/*" ref={editFileInputRef} onChange={(e) => setEditImageFile(e.target.files?.[0] || null)} className="text-sm text-secondary file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blush/20 file:text-primary hover:file:bg-blush/30" />
-                          </div>
-                          <textarea
-                            placeholder='Description...'
-                            value={editForm.description}
-                            onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                            className='w-full bg-ivory border border-pink-100 rounded-[12px] px-4 py-3 text-primary placeholder-secondary/50 focus:outline-none focus:border-gold resize-none h-24'
-                          />
-                          <div className='flex gap-3 justify-end'>
-                            <Button variant='secondary' onClick={() => setEditingId(null)} disabled={isSaving}>Cancel</Button>
-                            <Button onClick={() => handleSaveEdit(p.id)} disabled={isSaving}>{isSaving ? 'Saving...' : 'Save'}</Button>
-                          </div>
-                        </div>
-                      ) : (
-                        /* ── View Mode ── */
-                        <div className='flex flex-col md:flex-row justify-between items-start md:items-center gap-4'>
-                          <div className="flex items-center gap-4">
-                            <div className="w-16 h-16 rounded-lg overflow-hidden relative flex-shrink-0 bg-blush/20">
-                              {p.image && <Image src={p.image} alt={p.name} fill className="object-cover" sizes="64px" />}
-                            </div>
-                            <div>
-                              <p className='font-bold text-lg text-primary'>{p.name}</p>
-                              <p className='text-secondary text-sm'>₹{p.price} | {p.category}</p>
-                              {p.description && <p className='text-secondary/70 text-xs mt-1 max-w-md truncate'>{p.description}</p>}
-                            </div>
-                          </div>
-                          <div className='flex gap-3'>
-                            <button onClick={() => handleStartEdit(p)} className='text-gold hover:text-gold/80 transition-colors bg-gold/10 px-4 py-2 rounded-lg text-sm font-medium'>Edit</button>
-                            <button onClick={() => deleteProduct(p.id)} className='text-red-400 hover:text-red-600 transition-colors bg-red-50 px-4 py-2 rounded-lg text-sm font-medium'>Delete</button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+          {activeTab === 'marketing' && (
+            <AdminMarketingAndUsers
+              mode="marketing"
+              coupons={coupons}
+              reviews={reviews}
+              subscribers={subscribers}
+              users={users}
+              orders={orders}
+              currentUserId={user.id}
+              token={token}
+              onRefresh={handleRefreshAll}
+              onToast={pushToast}
+            />
+          )}
+
+          {activeTab === 'users' && (
+            <AdminMarketingAndUsers
+              mode="users"
+              coupons={coupons}
+              reviews={reviews}
+              subscribers={subscribers}
+              users={users}
+              orders={orders}
+              currentUserId={user.id}
+              token={token}
+              onRefresh={handleRefreshAll}
+              onToast={pushToast}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <AdminSettingsAndAudit
+              settings={adminSettings}
+              auditLogs={auditLogs}
+              token={token}
+              onRefresh={handleRefreshAll}
+              onSettingsSaved={(next) => {
+                setAdminSettings(next);
+                setSettings(next);
+              }}
+              onToast={pushToast}
+            />
           )}
         </div>
       </div>
-    </Section>
+    </div>
   );
 }

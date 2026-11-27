@@ -5,13 +5,14 @@ import AnnouncementBar from '@/components/AnnouncementBar';
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import StoreProvider from "@/components/StoreProvider";
+import ToastContainer from "@/components/ui/ToastContainer";
 
 const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-heading" });
 const poppins = Poppins({ subsets: ["latin"], weight: ["300", "400", "500", "600"], variable: "--font-body" });
 
 export const metadata: Metadata = {
-  title: "Veloura Luxury | Premium Jewellery",
-  description: "Exquisite women's jewellery for the modern era.",
+  title: "Veloura Luxury | Fine Anti-Tarnish Jewellery",
+  description: "Exquisite women's anti-tarnish jewellery crafted for the modern era.",
 };
 
 export default function RootLayout({
@@ -29,9 +30,9 @@ export default function RootLayout({
             {children}
           </main>
           <Footer />
+          <ToastContainer />
         </StoreProvider>
       </body>
     </html>
   );
 }
-

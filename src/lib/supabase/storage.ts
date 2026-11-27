@@ -1,25 +1,48 @@
 import { supabase } from './client';
 
-export async function uploadImage(file: File): Promise<{ url?: string; error?: string }> {
+const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_BYTES = 5 * 1024 * 1024;
+
+export async function uploadImage(
+  file: File,
+  purpose: 'product-asset' | 'store-asset' | 'payment-proof' = 'product-asset',
+  accessToken?: string
+): Promise<{ url?: string; error?: string }> {
+  if (!ALLOWED_TYPES.has(file.type)) {
+    return { error: 'Only JPEG, PNG, and WebP images are allowed.' };
+  }
+  if (file.size <= 0 || file.size > MAX_BYTES) {
+    return { error: 'Image size must be under 5 MB.' };
+  }
+
   try {
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${Math.random().toString(36).substring(2, 15)}_${Date.now()}.${fileExt}`;
-    const filePath = `products/${fileName}`;
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('purpose', purpose);
 
-    const { error: uploadError } = await supabase.storage
-      .from('veloura-assets')
-      .upload(filePath, file);
-
-    if (uploadError) {
-      return { error: uploadError.message };
+    const headers: HeadersInit = {};
+    let token = accessToken;
+    if (!token) {
+      const { data: { session } } = await supabase.auth.getSession();
+      token = session?.access_token;
+    }
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
     }
 
-    const { data } = supabase.storage
-      .from('veloura-assets')
-      .getPublicUrl(filePath);
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
 
-    return { url: data.publicUrl };
-  } catch (error: any) {
-    return { error: error.message };
+    const json = await res.json();
+    if (!res.ok) {
+      return { error: json.error || 'Upload failed' };
+    }
+    return { url: json.url };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Upload failed';
+    return { error: message };
   }
 }

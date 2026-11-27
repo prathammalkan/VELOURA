@@ -1,45 +1,220 @@
 'use client';
-import { useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Section from '@/components/ui/Section';
 import ProductCard from '@/components/ui/ProductCard';
 import Input from '@/components/ui/Input';
 import { useProductStore } from '@/lib/store';
+import { SlidersHorizontal, X } from 'lucide-react';
 
-export default function Shop() {
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('All');
-  const categories = ['All', 'Necklaces', 'Earrings', 'Bracelets', 'Rings'];
+function ShopContent() {
+  const searchParams = useSearchParams();
+  const initialCategory = searchParams.get('category') || 'All';
+  const initialSearch = searchParams.get('search') || '';
+  const initialSort = searchParams.get('sort') || 'featured';
 
-  const products = useProductStore(s => s.products);
-  const filtered = products.filter(p => {
-    if (category !== 'All' && p.category !== category) return false;
-    if (search && !p.name.toLowerCase().includes(search.toLowerCase())) return false;
-    return true;
-  });
+  const [search, setSearch] = useState(initialSearch);
+  const [category, setCategory] = useState(initialCategory);
+  const [sortBy, setSortBy] = useState(initialSort);
+  const [maxPrice, setMaxPrice] = useState(25000);
+  const [inStockOnly, setInStockOnly] = useState(false);
+
+  const products = useProductStore((s) => s.products);
+  const categories = useProductStore((s) => s.categories);
+
+  const categoryNames = useMemo(() => {
+    const names = new Set<string>(['All']);
+    categories.filter((c) => c.is_active !== false).forEach((c) => names.add(c.name));
+    products.forEach((p) => {
+      if (p.category) names.add(p.category);
+    });
+    return Array.from(names);
+  }, [categories, products]);
+
+  const filtered = useMemo(() => {
+    const list = products.filter((p) => {
+      if (p.is_active === false) return false;
+      if (category !== 'All' && p.category.toLowerCase() !== category.toLowerCase()) return false;
+      if (inStockOnly && p.stock <= 0) return false;
+      if (p.price > maxPrice) return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        const matches =
+          p.name.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q) ||
+          (p.description || '').toLowerCase().includes(q);
+        if (!matches) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'price-asc') return a.price - b.price;
+      if (sortBy === 'price-desc') return b.price - a.price;
+      if (sortBy === 'bestseller') return Number(b.is_bestseller) - Number(a.is_bestseller);
+      if (sortBy === 'newest') {
+        return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+      }
+      return Number(b.is_featured) - Number(a.is_featured);
+    });
+  }, [products, category, inStockOnly, maxPrice, search, sortBy]);
+
+  const resetFilters = () => {
+    setSearch('');
+    setCategory('All');
+    setSortBy('featured');
+    setMaxPrice(25000);
+    setInStockOnly(false);
+  };
 
   return (
-    <Section title='Shop Our Collection'>
-      <div className='flex flex-col md:flex-row gap-8 mb-12'>
-        <div className='w-full md:w-1/4'>
-          <Input placeholder='Search products...' value={search} onChange={(e: any) => setSearch(e.target.value)} className='mb-8' />
-          <h3 className='font-heading text-xl mb-4'>Categories</h3>
-          <div className='flex flex-col gap-2'>
-            {categories.map(c => (
-              <button key={c} onClick={() => setCategory(c)} className={`text-left px-4 py-2 rounded-[12px] transition-colors ${category === c ? 'bg-gold text-white' : 'hover:bg-blush/20 text-secondary'}`}>
-                {c}
+    <Section
+      title="Shop Our Collection"
+      subtitle="Crafted in small batches with 18k gold vermeil and hypoallergenic cores."
+    >
+      <div className="flex flex-col lg:flex-row gap-10">
+        {/* Sidebar Filters */}
+        <aside className="w-full lg:w-72 flex-shrink-0">
+          <div className="bg-white p-6 rounded-2xl border border-blush/30 shadow-sm sticky top-24 space-y-6">
+            <div className="flex items-center justify-between border-b border-blush/20 pb-3">
+              <span className="font-heading text-lg flex items-center gap-2 text-primary">
+                <SlidersHorizontal className="w-4 h-4 text-gold" /> Refine
+              </span>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="text-xs text-gold hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3 h-3" /> Reset
               </button>
-            ))}
+            </div>
+
+            <div>
+              <Input
+                label="Search"
+                placeholder="Search pieces..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <h3 className="text-xs uppercase tracking-wider text-secondary font-medium mb-3">
+                Categories
+              </h3>
+              <div className="flex flex-wrap lg:flex-col gap-2">
+                {categoryNames.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCategory(c)}
+                    className={`text-left px-3.5 py-2 rounded-xl text-sm transition-colors cursor-pointer ${
+                      category.toLowerCase() === c.toLowerCase()
+                        ? 'bg-gold text-white font-medium'
+                        : 'hover:bg-blush/20 text-secondary'
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs text-secondary mb-2">
+                <span className="uppercase tracking-wider font-medium">Max Price</span>
+                <span className="text-primary font-semibold">₹{maxPrice.toLocaleString()}</span>
+              </div>
+              <input
+                type="range"
+                min={500}
+                max={25000}
+                step={250}
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(Number(e.target.value))}
+                className="w-full accent-gold cursor-pointer"
+              />
+            </div>
+
+            <label className="flex items-center gap-2.5 text-sm text-primary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={inStockOnly}
+                onChange={(e) => setInStockOnly(e.target.checked)}
+                className="rounded accent-gold w-4 h-4"
+              />
+              In stock only
+            </label>
           </div>
-        </div>
-        <div className='w-full md:w-3/4'>
-          <div className='grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-8'>
-            {filtered.map(p => (
-              <ProductCard key={p.id} id={p.id} name={p.name} price={p.price} image={p.image} />
-            ))}
+        </aside>
+
+        {/* Product Grid */}
+        <div className="flex-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-blush/25">
+            <p className="text-sm text-secondary">
+              Showing <span className="font-semibold text-primary">{filtered.length}</span>{' '}
+              {filtered.length === 1 ? 'piece' : 'pieces'}
+            </p>
+            <div className="flex items-center gap-2">
+              <label htmlFor="shop-sort" className="text-xs uppercase tracking-wider text-secondary">
+                Sort:
+              </label>
+              <select
+                id="shop-sort"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="bg-white border border-gray-200 rounded-xl px-3.5 py-2 text-sm text-primary focus:outline-none focus:border-gold"
+              >
+                <option value="featured">Featured</option>
+                <option value="bestseller">Best Sellers</option>
+                <option value="newest">Newest Arrivals</option>
+                <option value="price-asc">Price: Low to High</option>
+                <option value="price-desc">Price: High to Low</option>
+              </select>
+            </div>
           </div>
-          {filtered.length === 0 && <p className='text-secondary text-center py-12'>No products found.</p>}
+
+          {filtered.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-blush/25 p-12 text-center">
+              <p className="font-heading text-2xl text-primary mb-2">No matching pieces found</p>
+              <p className="text-secondary text-sm mb-6">
+                Try clearing filters or exploring another category.
+              </p>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-6 py-2.5 rounded-xl bg-gold text-white text-sm font-medium hover:brightness-110 cursor-pointer"
+              >
+                Show All Jewellery
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-7">
+              {filtered.map((p) => (
+                <ProductCard
+                  key={p.id}
+                  id={p.id}
+                  name={p.name}
+                  price={p.price}
+                  compareAtPrice={p.compare_at_price}
+                  category={p.category}
+                  image={p.image}
+                  stock={p.stock}
+                  isBestseller={p.is_bestseller}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </Section>
+  );
+}
+
+export default function Shop() {
+  return (
+    <Suspense fallback={<Section className="py-16 text-center"><p>Loading collection...</p></Section>}>
+      <ShopContent />
+    </Suspense>
   );
 }
