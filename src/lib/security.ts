@@ -10,15 +10,82 @@ interface RateBucket {
 const RATE_STORE = new Map<string, RateBucket>();
 const MAX_BUCKETS = 10_000;
 
+const IP_REGEX = /^[a-fA-F0-9:.]{3,45}$/;
+
+function normalizeIpCandidate(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().slice(0, 45);
+  return IP_REGEX.test(trimmed) ? trimmed : null;
+}
+
 export function getClientIp(req: Request): string {
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp;
+  // Prefer trusted platform-set headers over client-mutable x-real-ip / x-forwarded-for
+  const vercelForwarded = normalizeIpCandidate(req.headers.get('x-vercel-forwarded-for')?.split(',')[0] ?? null);
+  if (vercelForwarded) return vercelForwarded;
+
+  const cfIp = normalizeIpCandidate(req.headers.get('cf-connecting-ip'));
+  if (cfIp) return cfIp;
+
+  const flyIp = normalizeIpCandidate(req.headers.get('fly-client-ip'));
+  if (flyIp) return flyIp;
+
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
+    const parts = forwarded.split(',').map((p) => p.trim()).filter(Boolean);
+    const rightmost = normalizeIpCandidate(parts[parts.length - 1] ?? null);
+    if (rightmost) return rightmost;
   }
+
+  const realIp = normalizeIpCandidate(req.headers.get('x-real-ip'));
+  if (realIp) return realIp;
+
   return '127.0.0.1';
+}
+
+export async function checkDistributedRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<{ allowed: boolean; remaining: number; retryAfterSeconds: number }> {
+  const redisUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (redisUrl && redisToken) {
+    try {
+      const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+      const res = await fetch(`${redisUrl}/pipeline`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${redisToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          ['INCR', `rl:${key}`],
+          ['EXPIRE', `rl:${key}`, windowSec, 'NX'],
+        ]),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as Array<{ result?: number }>;
+        const count = Number(data?.[0]?.result ?? 1);
+        return {
+          allowed: count <= maxRequests,
+          remaining: Math.max(0, maxRequests - count),
+          retryAfterSeconds: windowSec,
+        };
+      }
+    } catch {
+      // Fall back to bounded local rate limiter if Redis is temporarily unreachable
+    }
+  }
+  return checkRateLimit(key, maxRequests, windowMs);
+}
+
+export function sanitizeDbError(err: unknown, fallback = 'Request could not be completed'): string {
+  if (err && typeof err === 'object' && 'message' in err) {
+    console.error('[DB_ERROR]', (err as { message: unknown }).message);
+  } else if (err) {
+    console.error('[DB_ERROR]', err);
+  }
+  return fallback;
 }
 
 export function checkRateLimit(
@@ -196,6 +263,8 @@ export const shippingSchema = z.object({
   email: z.string().trim().email('Enter a valid email').max(160).optional().or(z.literal('')),
 });
 
+export const PAYMENT_PROOF_PATH_REGEX = /^proofs\/[0-9a-f-]+\.(jpg|png|webp)$/;
+
 export const orderCreateSchema = z.object({
   items: z
     .array(
@@ -210,11 +279,12 @@ export const orderCreateSchema = z.object({
   coupon_code: z.string().trim().max(32).optional().nullable(),
   payment_proof_url: z
     .string()
-    .max(1500)
-    .refine(isSafeImageUrl, 'Invalid payment proof reference')
+    .trim()
+    .regex(PAYMENT_PROOF_PATH_REGEX, 'Invalid payment proof reference')
     .optional()
     .nullable(),
   customer_email: z.string().trim().email().max(160).optional().nullable(),
+  dpdp_consent: z.boolean().optional(),
 });
 
 export const orderAdminUpdateSchema = z.object({

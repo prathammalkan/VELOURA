@@ -10,6 +10,39 @@ function getSupabaseEnv() {
   return { url, anonKey };
 }
 
+export function tryCreateAdminClient(): SupabaseClient | null {
+  const { url } = getSupabaseEnv();
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!url || !serviceRoleKey) {
+    return null;
+  }
+  return createClient(url, serviceRoleKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+}
+
+export function createAdminClient(): SupabaseClient {
+  const client = tryCreateAdminClient();
+  if (!client) {
+    throw new Error('Server configuration error: SUPABASE_SERVICE_ROLE_KEY is required.');
+  }
+  return client;
+}
+
+export async function getOptionalUser(req: Request): Promise<{
+  supabase: SupabaseClient;
+  user: User | null;
+}> {
+  const { supabase, bearerToken } = await createSupabaseForRequest(req);
+  const { data } = bearerToken
+    ? await supabase.auth.getUser(bearerToken)
+    : await supabase.auth.getUser();
+  return { supabase, user: data?.user ?? null };
+}
+
 export async function createSupabaseServerClient(): Promise<SupabaseClient> {
   const { url, anonKey } = getSupabaseEnv();
   const cookieStore = await cookies();
@@ -126,7 +159,7 @@ export async function recordAuditLog(
   details: Record<string, unknown> = {}
 ): Promise<void> {
   try {
-    await supabase.from('admin_audit_logs').insert({
+    const { error } = await supabase.from('admin_audit_logs').insert({
       admin_id: admin.id,
       admin_email: admin.email || 'admin',
       action,
@@ -134,7 +167,10 @@ export async function recordAuditLog(
       entity_id: entityId,
       details,
     });
-  } catch {
-    // Non-blocking if audit table migration hasn't been applied yet
+    if (error) {
+      console.error('[AUDIT_LOG_ERROR]', { action, entityType, entityId, message: error.message });
+    }
+  } catch (err) {
+    console.error('[AUDIT_LOG_EXCEPTION]', err);
   }
 }

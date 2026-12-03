@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import {
-  checkRateLimit,
+  checkDistributedRateLimit,
   getClientIp,
+  sanitizeDbError,
   userAdminUpdateSchema,
   verifySameOrigin,
 } from '@/lib/security';
@@ -19,7 +20,7 @@ export async function GET(req: Request) {
     .order('created_at', { ascending: false });
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(error, 'Failed to load users') }, { status: 500 });
   }
   return NextResponse.json(data || []);
 }
@@ -29,7 +30,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`admin-users:${getClientIp(req)}`, 20, 60_000);
+  const limit = await checkDistributedRateLimit(`admin-users:${getClientIp(req)}`, 20, 60_000);
   if (!limit.allowed) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
@@ -82,7 +83,7 @@ export async function PATCH(req: Request) {
       .single();
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to update user') }, { status: 400 });
     }
 
     await recordAuditLog(auth.supabase, auth.user, 'UPDATE_USER', 'user', id, updates);

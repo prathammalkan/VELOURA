@@ -1,0 +1,22 @@
+# Veloura Luxury
+
+> Demi-fine, anti-tarnish 18k gold vermeil and freshwater pearl jewellery crafted for everyday grace in India.
+
+## Storefront Overview
+- **Brand**: Veloura Luxury
+- **Currency**: INR (₹)
+- **Materials**: 18k Gold PVD Vermeil on Sterling Brass, Freshwater Pearls, AAA Cubic Zirconia, Hypoallergenic & Nickel-Free Cores
+- **Categories**: Necklaces, Earrings, Bracelets, Rings
+- **Shipping**: Standard insured domestic shipping across India (4–6 business days); complimentary above ₹999
+- **Welcome Privilege**: Code `VELOURA10` for 10% off eligible orders above ₹499
+- **Returns & Warranty**: 7-day easy returns/exchanges on unworn pieces in original velvet pouch; anti-tarnish protection
+
+## Key Public Routes
+- `/` — Editorial storefront & featured collections
+- `/shop` — Full jewellery catalog with category, price, and stock filtering
+- `/product/[id]` — Product specifications, live availability, and verified reviews
+- `/help` — Client concierge, shipping timelines, care, and FAQs
+- `/returns` — 7-day return, exchange, and anti-tarnish warranty policy
+- `/privacy` — DPDP Act 2023 Privacy Policy
+- `/terms` — Terms & Conditions
+- `/track` — Order status tracking via Order Reference + checkout phone/email

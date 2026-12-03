@@ -11,6 +11,7 @@ import {
   useAuthStore,
   useCartStore,
   useOrderStore,
+  useProductStore,
   useSettingsStore,
   useToastStore,
 } from '@/lib/store';
@@ -18,20 +19,23 @@ import { uploadImage } from '@/lib/supabase/storage';
 import type { ShippingDetails } from '@/lib/types';
 
 export default function Checkout() {
-  const { items, couponCode, couponDiscount, clearCart } = useCartStore();
+  const { items, couponCode, couponDiscount, setCoupon, clearCart } = useCartStore();
   const user = useAuthStore((s) => s.user);
   const createOrder = useOrderStore((s) => s.createOrder);
+  const fetchProducts = useProductStore((s) => s.fetchProducts);
   const settings = useSettingsStore((s) => s.settings);
   const pushToast = useToastStore((s) => s.push);
 
   const [step, setStep] = useState(1);
   const [detailsDraft, setDetailsDraft] = useState<Partial<ShippingDetails>>({});
+  const [dpdpConsent, setDpdpConsent] = useState(false);
   const [orderId, setOrderId] = useState('');
   const [orderNumber, setOrderNumber] = useState('');
   const [confirmedTotal, setConfirmedTotal] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [verifyingStock, setVerifyingStock] = useState(false);
 
   const details: ShippingDetails = {
     name: detailsDraft.name ?? user?.name ?? '',
@@ -65,20 +69,81 @@ export default function Checkout() {
     if (!details.city.trim() || !/^[A-Za-z0-9\s-]{4,12}$/.test(details.pincode.trim())) {
       return 'Please enter a valid city and pincode.';
     }
+    if (!dpdpConsent) {
+      return 'Please confirm acceptance of the Privacy Policy and Terms & Conditions to proceed.';
+    }
     return '';
   };
 
-  const handleContinueToPayment = () => {
+  const handleContinueToPayment = async () => {
     const err = validateStep1();
     if (err) {
       setError(err);
       return;
     }
+
     setError('');
-    setStep(2);
+    setVerifyingStock(true);
+    try {
+      // Pre-flight stock & coupon validation BEFORE displaying UPI payment instructions
+      const prodRes = await fetch('/api/products');
+      if (prodRes.ok) {
+        const liveProducts = await prodRes.json();
+        if (Array.isArray(liveProducts) && liveProducts.length > 0) {
+          const byId = new Map(
+            liveProducts.map((p: { id: string; name: string; stock?: number; is_active?: boolean }) => [p.id, p])
+          );
+          for (const item of items) {
+            const p = byId.get(item.id) as { name: string; stock?: number; is_active?: boolean } | undefined;
+            if (!p || p.is_active === false) {
+              setError(`"${item.name}" is currently unavailable. Please update your bag.`);
+              return;
+            }
+            if (typeof p.stock === 'number' && p.stock < item.quantity) {
+              setError(`Only ${p.stock} unit(s) left for "${p.name}". Please adjust your bag quantity.`);
+              return;
+            }
+          }
+        }
+      }
+
+      if (couponCode) {
+        const couponRes = await fetch('/api/coupons', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: couponCode, subtotal }),
+        });
+        const couponJson = await couponRes.json().catch(() => ({}));
+        if (!couponRes.ok || !couponJson.valid) {
+          setCoupon(null, 0, null);
+          setError(couponJson.error || `Promo code ${couponCode} is no longer valid. Totals updated.`);
+          return;
+        }
+        setCoupon(couponJson.code, couponJson.discount, {
+          discount_type: couponJson.discount_type || 'percent',
+          discount_value: Number(couponJson.discount_value || 10),
+          min_order_amount: Number(couponJson.min_order_amount || 0),
+          max_discount: couponJson.max_discount ?? null,
+        });
+      }
+
+      setStep(2);
+    } catch {
+      // Allow proceeding if offline, server will still enforce on POST /api/orders
+      setStep(2);
+    } finally {
+      setVerifyingStock(false);
+    }
   };
 
   const handleCreateOrder = async () => {
+    if (!file) {
+      const proceedWithoutProof = window.confirm(
+        'No UPI payment screenshot is attached. Your order will be marked Unpaid until you share proof via WhatsApp. Place order anyway?'
+      );
+      if (!proceedWithoutProof) return;
+    }
+
     setError('');
     setLoading(true);
     try {
@@ -98,6 +163,7 @@ export default function Checkout() {
         coupon_code: couponCode,
         payment_proof_url: paymentProofPath,
         customer_email: details.email?.trim() || user?.email || null,
+        dpdp_consent: dpdpConsent,
       });
 
       if (orderError || !orderData) {
@@ -108,6 +174,7 @@ export default function Checkout() {
       setOrderNumber(orderData.order_number || orderData.id.slice(0, 8).toUpperCase());
       setConfirmedTotal(orderData.total ?? total);
       clearCart();
+      void fetchProducts();
       setStep(3);
       pushToast('Order placed! Pending payment verification.');
     } catch (e) {
@@ -208,8 +275,27 @@ export default function Checkout() {
                   onChange={(e) => setDetails({ ...details, pincode: e.target.value })}
                 />
               </div>
-              <Button className="w-full h-13 mt-2" onClick={handleContinueToPayment}>
-                Continue to Payment
+
+              <label className="flex items-start gap-2.5 text-xs text-secondary pt-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={dpdpConsent}
+                  onChange={(e) => setDpdpConsent(e.target.checked)}
+                  className="mt-0.5 accent-gold w-4 h-4 rounded flex-shrink-0"
+                />
+                <span>
+                  I consent to Veloura Luxury processing my contact and delivery details for order fulfillment in accordance with the{' '}
+                  <Link href="/privacy" className="text-gold underline" target="_blank">Privacy Policy</Link> and{' '}
+                  <Link href="/terms" className="text-gold underline" target="_blank">Terms &amp; Conditions</Link>.
+                </span>
+              </label>
+
+              <Button
+                className="w-full h-13 mt-2"
+                onClick={handleContinueToPayment}
+                disabled={verifyingStock}
+              >
+                {verifyingStock ? 'Verifying Live Stock...' : 'Continue to Payment'}
               </Button>
             </div>
           </div>
@@ -313,10 +399,11 @@ export default function Checkout() {
             </div>
 
             <div className="border-2 border-dashed border-blush/50 rounded-2xl p-6 mb-6 bg-ivory/40">
-              <label className="flex items-center gap-2 text-primary font-medium mb-3 text-sm">
+              <label htmlFor="payment-proof-upload" className="flex items-center gap-2 text-primary font-medium mb-3 text-sm">
                 <Upload className="w-4 h-4 text-gold" /> Upload Payment Screenshot (JPEG, PNG, WebP • Max 5MB)
               </label>
               <input
+                id="payment-proof-upload"
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}

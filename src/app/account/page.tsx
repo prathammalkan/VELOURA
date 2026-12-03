@@ -3,7 +3,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
-import { Package, ShieldCheck, ShoppingBag, Trash2 } from 'lucide-react';
+import { Download, Heart, Package, ShieldCheck, ShoppingBag, Trash2 } from 'lucide-react';
 import Section from '@/components/ui/Section';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
@@ -20,7 +20,7 @@ function AccountContent() {
   const searchParams = useSearchParams();
   const initialTab = searchParams.get('tab') || 'dashboard';
 
-  const { user, logout, updateProfile, loading: authLoading } = useAuthStore();
+  const { user, logout, updateProfile, loading: authLoading, getAccessToken } = useAuthStore();
   const { orders, fetchOrders, loading: ordersLoading } = useOrderStore();
   const products = useProductStore((s) => s.products);
   const { items: wishlistIds, toggleWishlist } = useWishlistStore();
@@ -37,6 +37,8 @@ function AccountContent() {
     pincode?: string;
   }>({});
   const [savingProfile, setSavingProfile] = useState(false);
+  const [exportingData, setExportingData] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const profileForm = {
     name: profileDraft.name ?? user?.name ?? '',
@@ -52,6 +54,8 @@ function AccountContent() {
     }
   }, [user, fetchOrders]);
 
+  const wishlistedProducts = products.filter((p) => wishlistIds.includes(p.id));
+
   if (authLoading) {
     return (
       <Section className="py-16 text-center">
@@ -60,25 +64,103 @@ function AccountContent() {
     );
   }
 
+  // Allow guests to view & manage their localStorage wishlist without forced login
   if (!user) {
     return (
-      <Section title="My Account">
-        <div className="text-center max-w-md mx-auto bg-white p-10 rounded-2xl border border-blush/30 shadow-sm">
-          <p className="mb-6 text-secondary">
-            Sign in to view your orders, saved wishlist, and shipping preferences.
-          </p>
-          <div className="flex flex-col gap-3">
-            <Button onClick={() => router.push('/login')}>Sign In / Create Account</Button>
-            <Link href="/track">
-              <Button variant="secondary" className="w-full">Track Guest Order</Button>
-            </Link>
+      <Section title={activeTab === 'wishlist' ? 'Saved Wishlist' : 'My Account'}>
+        <div className="max-w-4xl mx-auto space-y-8">
+          <div className="flex justify-center gap-3">
+            <Button
+              size="sm"
+              variant={activeTab === 'wishlist' ? 'primary' : 'secondary'}
+              onClick={() => setActiveTab('wishlist')}
+            >
+              <Heart className="w-4 h-4" /> Saved Wishlist ({wishlistedProducts.length})
+            </Button>
+            <Button
+              size="sm"
+              variant={activeTab !== 'wishlist' ? 'primary' : 'secondary'}
+              onClick={() => setActiveTab('dashboard')}
+            >
+              Account &amp; Guest Tracking
+            </Button>
           </div>
+
+          {activeTab === 'wishlist' ? (
+            wishlistedProducts.length === 0 ? (
+              <div className="bg-white p-10 rounded-2xl border border-blush/30 text-center max-w-md mx-auto">
+                <Heart className="w-10 h-10 text-gold mx-auto mb-3" />
+                <p className="text-secondary mb-5">Your wishlist is empty. Save your favourite pieces as you browse.</p>
+                <Link href="/shop"><Button size="sm">Explore Collection</Button></Link>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {wishlistedProducts.map((p) => (
+                  <div
+                    key={p.id}
+                    className="bg-white rounded-2xl border border-blush/30 overflow-hidden shadow-sm flex flex-col"
+                  >
+                    <Link href={`/product/${p.id}`} className="aspect-[4/3] relative bg-blush/20 block">
+                      {p.image && (
+                        <Image src={p.image} alt={p.name} fill className="object-cover" sizes="300px" />
+                      )}
+                    </Link>
+                    <div className="p-4 flex-1 flex flex-col">
+                      <h4 className="font-heading text-lg text-primary truncate">{p.name}</h4>
+                      <p className="text-gold font-medium text-sm mb-4">₹{p.price.toLocaleString()}</p>
+                      <div className="flex gap-2 mt-auto">
+                        <Button
+                          size="sm"
+                          className="flex-1"
+                          disabled={p.stock <= 0}
+                          onClick={() => {
+                            addToCart(
+                              {
+                                id: p.id,
+                                name: p.name,
+                                price: p.price,
+                                quantity: 1,
+                                image: p.image,
+                              },
+                              p.stock
+                            );
+                            pushToast(`Moved ${p.name} to bag`);
+                          }}
+                        >
+                          <ShoppingBag className="w-3.5 h-3.5" /> Move to Bag
+                        </Button>
+                        <button
+                          type="button"
+                          onClick={() => toggleWishlist(p.id)}
+                          aria-label={`Remove ${p.name} from wishlist`}
+                          className="p-2.5 rounded-xl border border-red-200 text-red-500 hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            <div className="text-center max-w-md mx-auto bg-white p-10 rounded-2xl border border-blush/30 shadow-sm">
+              <p className="mb-6 text-secondary">
+                Sign in to view your order history and saved shipping preferences, or track a guest order below.
+              </p>
+              <div className="flex flex-col gap-3">
+                <Button onClick={() => router.push('/login')}>Sign In / Create Account</Button>
+                <Link href="/track">
+                  <Button variant="secondary" className="w-full">Track Guest Order</Button>
+                </Link>
+              </div>
+            </div>
+          )}
         </div>
       </Section>
     );
   }
 
-  const wishlistedProducts = products.filter((p) => wishlistIds.includes(p.id));
   const totalSpent = orders.reduce((acc, o) => acc + Number(o.total || 0), 0);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -102,6 +184,64 @@ function AccountContent() {
     }
   };
 
+  const handleExportData = async () => {
+    setExportingData(true);
+    try {
+      const token = await getAccessToken();
+      if (!token) {
+        pushToast('Please sign in again to export your data.', 'error');
+        return;
+      }
+      const res = await fetch('/api/account', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        pushToast(json.error || 'Could not export data', 'error');
+        return;
+      }
+      const blob = new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `veloura-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast('Personal data exported');
+    } finally {
+      setExportingData(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (
+      !window.confirm(
+        'Are you sure you want to permanently erase your Veloura account and personal profile details? This action cannot be undone.'
+      )
+    ) {
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const res = await fetch('/api/account', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        pushToast(json.error || 'Unable to delete account', 'error');
+        return;
+      }
+      pushToast(json.message || 'Account erased');
+      await logout();
+      router.push('/');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   return (
     <Section className="py-10">
       <div className="flex flex-col md:flex-row gap-8 min-h-[60vh]">
@@ -117,7 +257,7 @@ function AccountContent() {
                 { id: 'dashboard', label: 'Overview' },
                 { id: 'orders', label: `Orders (${orders.length})` },
                 { id: 'wishlist', label: `Wishlist (${wishlistedProducts.length})` },
-                { id: 'settings', label: 'Profile & Address' },
+                { id: 'settings', label: 'Profile & Privacy' },
               ].map((t) => (
                 <button
                   key={t.id}
@@ -307,13 +447,16 @@ function AccountContent() {
                             className="flex-1"
                             disabled={p.stock <= 0}
                             onClick={() => {
-                              addToCart({
-                                id: p.id,
-                                name: p.name,
-                                price: p.price,
-                                quantity: 1,
-                                image: p.image,
-                              });
+                              addToCart(
+                                {
+                                  id: p.id,
+                                  name: p.name,
+                                  price: p.price,
+                                  quantity: 1,
+                                  image: p.image,
+                                },
+                                p.stock
+                              );
                               pushToast(`Moved ${p.name} to bag`);
                             }}
                           >
@@ -337,46 +480,81 @@ function AccountContent() {
           )}
 
           {activeTab === 'settings' && (
-            <div>
-              <h3 className="font-heading text-2xl mb-6 text-primary">Profile &amp; Saved Address</h3>
-              <form
-                onSubmit={handleSaveProfile}
-                className="bg-white p-8 rounded-2xl border border-blush/30 shadow-sm space-y-4 max-w-2xl"
-              >
-                <Input
-                  label="Full Name"
-                  value={profileForm.name}
-                  onChange={(e) => setProfileDraft((p) => ({ ...p, name: e.target.value }))}
-                  required
-                />
-                <Input
-                  label="Phone Number"
-                  value={profileForm.phone}
-                  onChange={(e) => setProfileDraft((p) => ({ ...p, phone: e.target.value }))}
-                  placeholder="+91 9876543210"
-                />
-                <Input
-                  label="Default Delivery Address"
-                  value={profileForm.address}
-                  onChange={(e) => setProfileDraft((p) => ({ ...p, address: e.target.value }))}
-                  placeholder="Street, apartment, landmark"
-                />
-                <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-8 max-w-2xl">
+              <div>
+                <h3 className="font-heading text-2xl mb-6 text-primary">Profile &amp; Saved Address</h3>
+                <form
+                  onSubmit={handleSaveProfile}
+                  className="bg-white p-8 rounded-2xl border border-blush/30 shadow-sm space-y-4"
+                >
                   <Input
-                    label="City"
-                    value={profileForm.city}
-                    onChange={(e) => setProfileDraft((p) => ({ ...p, city: e.target.value }))}
+                    label="Full Name"
+                    value={profileForm.name}
+                    onChange={(e) => setProfileDraft((p) => ({ ...p, name: e.target.value }))}
+                    required
                   />
                   <Input
-                    label="Pincode"
-                    value={profileForm.pincode}
-                    onChange={(e) => setProfileDraft((p) => ({ ...p, pincode: e.target.value }))}
+                    label="Phone Number"
+                    value={profileForm.phone}
+                    onChange={(e) => setProfileDraft((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="+91 9876543210"
                   />
+                  <Input
+                    label="Default Delivery Address"
+                    value={profileForm.address}
+                    onChange={(e) => setProfileDraft((p) => ({ ...p, address: e.target.value }))}
+                    placeholder="Street, apartment, landmark"
+                  />
+                  <div className="grid grid-cols-2 gap-4">
+                    <Input
+                      label="City"
+                      value={profileForm.city}
+                      onChange={(e) => setProfileDraft((p) => ({ ...p, city: e.target.value }))}
+                    />
+                    <Input
+                      label="Pincode"
+                      value={profileForm.pincode}
+                      onChange={(e) => setProfileDraft((p) => ({ ...p, pincode: e.target.value }))}
+                    />
+                  </div>
+                  <Button type="submit" disabled={savingProfile}>
+                    {savingProfile ? 'Saving...' : 'Save Changes'}
+                  </Button>
+                </form>
+              </div>
+
+              {/* DPDP Act 2023 Self-Service Privacy Controls */}
+              <div className="bg-white p-8 rounded-2xl border border-blush/30 shadow-sm space-y-4">
+                <h4 className="font-heading text-xl text-primary">Your Privacy &amp; Data Rights (DPDP Act 2023)</h4>
+                <p className="text-sm text-secondary">
+                  Export a machine-readable copy of your profile and order history, or request account erasure. Read our{' '}
+                  <Link href="/privacy" className="text-gold underline">Privacy Policy</Link> for details.
+                </p>
+                <div className="flex flex-wrap gap-3 pt-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleExportData}
+                    disabled={exportingData}
+                  >
+                    <Download className="w-4 h-4" />
+                    {exportingData ? 'Preparing...' : 'Download My Data (JSON)'}
+                  </Button>
+                  {!user.is_admin && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="danger"
+                      onClick={handleDeleteAccount}
+                      disabled={deletingAccount}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      {deletingAccount ? 'Erasing...' : 'Erase My Account'}
+                    </Button>
+                  )}
                 </div>
-                <Button type="submit" disabled={savingProfile}>
-                  {savingProfile ? 'Saving...' : 'Save Changes'}
-                </Button>
-              </form>
+              </div>
             </div>
           )}
         </div>

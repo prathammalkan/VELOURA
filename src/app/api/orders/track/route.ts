@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
-import { checkRateLimit, getClientIp } from '@/lib/security';
-import { createSupabaseForRequest } from '@/lib/supabase/server';
+import {
+  checkDistributedRateLimit,
+  getClientIp,
+  verifySameOrigin,
+} from '@/lib/security';
+import { tryCreateAdminClient } from '@/lib/supabase/server';
 import { z } from 'zod';
 
 const trackSchema = z.object({
@@ -8,10 +12,26 @@ const trackSchema = z.object({
   contact: z.string().trim().min(4).max(160),
 });
 
+function normalizeDigits(value: string): string {
+  return value.replace(/\D/g, '');
+}
+
 export async function POST(req: Request) {
-  const limit = checkRateLimit(`order-track:${getClientIp(req)}`, 10, 60_000);
+  if (!verifySameOrigin(req)) {
+    return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
+  }
+
+  const limit = await checkDistributedRateLimit(`order-track:${getClientIp(req)}`, 10, 60_000);
   if (!limit.allowed) {
     return NextResponse.json({ error: 'Too many tracking requests. Please wait a minute.' }, { status: 429 });
+  }
+
+  const adminClient = tryCreateAdminClient();
+  if (!adminClient) {
+    return NextResponse.json(
+      { error: 'Order tracking is temporarily unavailable.' },
+      { status: 503 }
+    );
   }
 
   try {
@@ -21,11 +41,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Provide both Order ID/Number and Phone or Email.' }, { status: 400 });
     }
 
-    const { supabase } = await createSupabaseForRequest(req);
     const { orderRef, contact } = parsed.data;
     const isUuid = z.string().uuid().safeParse(orderRef).success;
 
-    const query = supabase
+    const query = adminClient
       .from('orders')
       .select('id, order_number, status, payment_status, total, items, tracking_number, shipping_details, customer_email, created_at')
       .limit(1);
@@ -38,22 +57,30 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Order not found or contact details do not match.' }, { status: 404 });
     }
 
-    const normalizedContact = contact.toLowerCase().replace(/\s+/g, '');
-    const orderPhone = String((data.shipping_details as { phone?: string } | null)?.phone || '')
-      .toLowerCase()
-      .replace(/\s+/g, '');
+    const normalizedEmailInput = contact.toLowerCase().trim();
     const orderEmail = String(data.customer_email || (data.shipping_details as { email?: string } | null)?.email || '')
       .toLowerCase()
       .trim();
 
-    if (
-      (!orderPhone || orderPhone !== normalizedContact) &&
-      (!orderEmail || orderEmail !== contact.toLowerCase().trim())
-    ) {
+    const inputDigits = normalizeDigits(contact);
+    const orderPhoneDigits = normalizeDigits(
+      String((data.shipping_details as { phone?: string } | null)?.phone || '')
+    );
+
+    const emailMatches = Boolean(orderEmail && orderEmail === normalizedEmailInput);
+    const phoneMatches = Boolean(
+      orderPhoneDigits &&
+        inputDigits.length >= 4 &&
+        (orderPhoneDigits === inputDigits ||
+          (inputDigits.length >= 10 && orderPhoneDigits.endsWith(inputDigits.slice(-10))) ||
+          (orderPhoneDigits.length >= 4 && orderPhoneDigits.endsWith(inputDigits)))
+    );
+
+    if (!emailMatches && !phoneMatches) {
       return NextResponse.json({ error: 'Order not found or contact details do not match.' }, { status: 404 });
     }
 
-    // Return sanitized tracking summary (no admin notes or internal IDs)
+    // Return strictly non-PII tracking summary (omit shipping_details, customer_email, admin_notes)
     return NextResponse.json({
       id: data.id,
       order_number: data.order_number || data.id.slice(0, 8).toUpperCase(),

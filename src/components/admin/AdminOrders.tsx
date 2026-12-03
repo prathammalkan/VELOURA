@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import { CheckCircle2, Eye, Printer, Search, Trash2, X, XCircle } from 'lucide-react';
 import Button from '@/components/ui/Button';
@@ -48,6 +48,15 @@ export default function AdminOrders({
   const [statusDraft, setStatusDraft] = useState<OrderStatus>('Pending Verification');
   const [paymentDraft, setPaymentDraft] = useState<PaymentStatus>('Unpaid');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!selectedOrder) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedOrder(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedOrder]);
 
   const filtered = useMemo(() => {
     return orders.filter((o) => {
@@ -237,12 +246,17 @@ export default function AdminOrders({
 
       {/* Order Inspector Modal */}
       {selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="order-inspector-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+        >
           <div className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl border border-blush/30 space-y-6">
             <div className="flex justify-between items-start border-b border-blush/20 pb-4">
               <div>
                 <p className="text-xs uppercase tracking-wider text-secondary">Order Inspector</p>
-                <h3 className="font-heading text-2xl text-primary">
+                <h3 id="order-inspector-title" className="font-heading text-2xl text-primary">
                   {selectedOrder.order_number || selectedOrder.id}
                 </h3>
                 <p className="text-xs text-secondary">{new Date(selectedOrder.created_at).toLocaleString()}</p>
@@ -251,6 +265,7 @@ export default function AdminOrders({
                 <button
                   type="button"
                   onClick={() => window.print()}
+                  aria-label="Print packing slip"
                   className="p-2 rounded-xl border border-gray-200 text-secondary hover:text-primary cursor-pointer"
                   title="Print Packing Slip"
                 >
@@ -259,6 +274,7 @@ export default function AdminOrders({
                 <button
                   type="button"
                   onClick={() => setSelectedOrder(null)}
+                  aria-label="Close order inspector"
                   className="p-2 rounded-xl border border-gray-200 text-secondary hover:text-primary cursor-pointer"
                 >
                   <X className="w-4 h-4" />

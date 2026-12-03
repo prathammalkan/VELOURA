@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { categorySchema, verifySameOrigin } from '@/lib/security';
+import { categorySchema, sanitizeDbError, verifySameOrigin } from '@/lib/security';
 import {
   createSupabaseForRequest,
   recordAuditLog,
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
       .single();
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to create category') }, { status: 400 });
     }
 
     await recordAuditLog(auth.supabase, auth.user, 'CREATE_CATEGORY', 'category', data.id, {

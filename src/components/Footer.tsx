@@ -54,15 +54,16 @@ export default function Footer() {
           </ul>
         </div>
 
-        {/* Client Care */}
+        {/* Client Care & Legal */}
         <div>
-          <h4 className="font-heading text-lg mb-5 text-ivory">Client Care</h4>
+          <h4 className="font-heading text-lg mb-5 text-ivory">Client Care &amp; Policies</h4>
           <ul className="flex flex-col gap-3 text-ivory/65 text-sm">
             <li><Link href="/track" className="hover:text-gold transition-colors">Track Your Order</Link></li>
-            <li><Link href="/help" className="hover:text-gold transition-colors">Shipping &amp; Delivery</Link></li>
-            <li><Link href="/help" className="hover:text-gold transition-colors">Returns &amp; Warranty</Link></li>
+            <li><Link href="/returns" className="hover:text-gold transition-colors">Returns &amp; Warranty</Link></li>
+            <li><Link href="/help" className="hover:text-gold transition-colors">Shipping &amp; FAQs</Link></li>
+            <li><Link href="/privacy" className="hover:text-gold transition-colors">Privacy Policy (DPDP)</Link></li>
+            <li><Link href="/terms" className="hover:text-gold transition-colors">Terms &amp; Conditions</Link></li>
             <li><Link href="/account" className="hover:text-gold transition-colors">My Account</Link></li>
-            <li><Link href="/admin" className="hover:text-gold transition-colors">Admin Portal</Link></li>
           </ul>
         </div>
 
@@ -73,6 +74,11 @@ export default function Footer() {
             <li>{settings.support_email}</li>
             <li>{settings.support_phone}</li>
             <li className="text-ivory/50">Mon – Sat, 9:00 AM – 7:00 PM IST</li>
+            <li>
+              <Link href="/unsubscribe" className="text-ivory/50 hover:text-gold transition-colors text-xs">
+                Unsubscribe from Newsletter
+              </Link>
+            </li>
           </ul>
         </div>
       </div>

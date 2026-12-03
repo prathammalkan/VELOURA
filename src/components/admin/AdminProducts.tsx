@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import { Edit3, Plus, Search, Trash2, X } from 'lucide-react';
 import Button from '@/components/ui/Button';
@@ -52,6 +52,15 @@ export default function AdminProducts({
   // Category quick create
   const [newCatName, setNewCatName] = useState('');
   const [addingCat, setAddingCat] = useState(false);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [modalOpen]);
 
   const filtered = useMemo(() => {
     return products.filter((p) => {
@@ -374,18 +383,24 @@ export default function AdminProducts({
 
       {/* Add / Edit Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="product-modal-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+        >
           <form
             onSubmit={handleSave}
             className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl border border-blush/30 space-y-4"
           >
             <div className="flex justify-between items-center border-b border-blush/20 pb-3">
-              <h3 className="font-heading text-2xl text-primary">
+              <h3 id="product-modal-title" className="font-heading text-2xl text-primary">
                 {editingId ? 'Edit Product' : 'Add New Product'}
               </h3>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
+                aria-label="Close product modal"
                 className="p-2 rounded-xl border border-gray-200 text-secondary cursor-pointer"
               >
                 <X className="w-4 h-4" />

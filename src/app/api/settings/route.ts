@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import {
-  checkRateLimit,
+  checkDistributedRateLimit,
   getClientIp,
+  sanitizeDbError,
   storeSettingsSchema,
   verifySameOrigin,
 } from '@/lib/security';
@@ -16,10 +17,10 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   id: 1,
   store_name: 'Veloura Luxury',
   announcement_text: 'Free Shipping on all orders above ₹999 | Use code VELOURA10 for 10% off',
-  upi_id: '7977036308@fam',
-  whatsapp_number: '917977036308',
-  support_email: 'support@veloura.com',
-  support_phone: '+91 79770-36308',
+  upi_id: process.env.STORE_UPI_ID || 'veloura@upi',
+  whatsapp_number: process.env.STORE_WHATSAPP_NUMBER || '919000000000',
+  support_email: process.env.STORE_SUPPORT_EMAIL || 'concierge@velouraluxury.com',
+  support_phone: process.env.STORE_SUPPORT_PHONE || '+91 90000-00000',
   gpay_qr_url: '',
   free_shipping_threshold: 999,
   shipping_fee: 79,
@@ -49,7 +50,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`admin-settings:${getClientIp(req)}`, 20, 60_000);
+  const limit = await checkDistributedRateLimit(`admin-settings:${getClientIp(req)}`, 20, 60_000);
   if (!limit.allowed) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
@@ -79,13 +80,12 @@ export async function PATCH(req: Request) {
       .single();
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to update settings') }, { status: 400 });
     }
 
     await recordAuditLog(auth.supabase, auth.user, 'UPDATE_STORE_SETTINGS', 'settings', '1', parsed.data);
     return NextResponse.json(data);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to update settings';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Failed to update settings') }, { status: 500 });
   }
 }

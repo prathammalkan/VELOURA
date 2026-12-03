@@ -40,14 +40,42 @@ export const useToastStore = create<ToastStore>((set) => ({
 }));
 
 // ─── Cart Store ──────────────────────────────────────────────────────────────
+export interface CouponMeta {
+  discount_type: 'percent' | 'fixed';
+  discount_value: number;
+  min_order_amount: number;
+  max_discount?: number | null;
+}
+
+function computeCouponDiscount(
+  items: CartItem[],
+  couponMeta: CouponMeta | null
+): number {
+  if (!couponMeta || items.length === 0) return 0;
+  const subtotal = items.reduce((acc, item) => acc + item.price * item.quantity, 0);
+  if (subtotal < (couponMeta.min_order_amount || 0)) return 0;
+
+  let discount =
+    couponMeta.discount_type === 'percent'
+      ? Math.round((subtotal * couponMeta.discount_value) / 100)
+      : Math.min(subtotal, couponMeta.discount_value);
+
+  if (couponMeta.max_discount != null && couponMeta.max_discount > 0) {
+    discount = Math.min(discount, couponMeta.max_discount);
+  }
+  return Math.max(0, discount);
+}
+
 interface CartStore {
   items: CartItem[];
   couponCode: string | null;
   couponDiscount: number;
-  addToCart: (item: CartItem) => void;
+  couponMeta: CouponMeta | null;
+  addToCart: (item: CartItem, maxStock?: number) => void;
   removeFromCart: (id: string) => void;
-  updateQuantity: (id: string, qty: number) => void;
-  setCoupon: (code: string | null, discount: number) => void;
+  updateQuantity: (id: string, qty: number, maxStock?: number) => void;
+  setCoupon: (code: string | null, discount: number, meta?: CouponMeta | null) => void;
+  syncWithProducts: (products: Product[]) => void;
   clearCart: () => void;
 }
 
@@ -57,31 +85,78 @@ export const useCartStore = create<CartStore>()(
       items: [],
       couponCode: null,
       couponDiscount: 0,
-      addToCart: (item) =>
+      couponMeta: null,
+      addToCart: (item, maxStock) =>
         set((state) => {
-          const qty = Math.max(1, Math.min(50, item.quantity || 1));
+          const cap = Math.max(1, Math.min(50, maxStock ?? 50));
+          const qty = Math.max(1, Math.min(cap, item.quantity || 1));
           const existing = state.items.find((i) => i.id === item.id);
-          if (existing) {
-            return {
-              items: state.items.map((i) =>
+          const nextItems = existing
+            ? state.items.map((i) =>
                 i.id === item.id
-                  ? { ...i, quantity: Math.min(50, i.quantity + qty), image: item.image || i.image }
+                  ? { ...i, quantity: Math.min(cap, i.quantity + qty), image: item.image || i.image }
                   : i
-              ),
-            };
-          }
-          return { items: [...state.items, { ...item, quantity: qty }] };
+              )
+            : [...state.items, { ...item, quantity: qty }];
+          return {
+            items: nextItems,
+            couponDiscount: state.couponMeta
+              ? computeCouponDiscount(nextItems, state.couponMeta)
+              : state.couponDiscount,
+          };
         }),
       removeFromCart: (id) =>
-        set((state) => ({ items: state.items.filter((i) => i.id !== id) })),
-      updateQuantity: (id, qty) =>
-        set((state) => ({
-          items: state.items.map((i) =>
-            i.id === id ? { ...i, quantity: Math.max(1, Math.min(50, qty)) } : i
-          ),
-        })),
-      setCoupon: (couponCode, couponDiscount) => set({ couponCode, couponDiscount }),
-      clearCart: () => set({ items: [], couponCode: null, couponDiscount: 0 }),
+        set((state) => {
+          const nextItems = state.items.filter((i) => i.id !== id);
+          if (nextItems.length === 0) {
+            return { items: [], couponCode: null, couponDiscount: 0, couponMeta: null };
+          }
+          return {
+            items: nextItems,
+            couponDiscount: state.couponMeta
+              ? computeCouponDiscount(nextItems, state.couponMeta)
+              : 0,
+          };
+        }),
+      updateQuantity: (id, qty, maxStock) =>
+        set((state) => {
+          const cap = Math.max(1, Math.min(50, maxStock ?? 50));
+          const nextItems = state.items.map((i) =>
+            i.id === id ? { ...i, quantity: Math.max(1, Math.min(cap, qty)) } : i
+          );
+          return {
+            items: nextItems,
+            couponDiscount: state.couponMeta
+              ? computeCouponDiscount(nextItems, state.couponMeta)
+              : state.couponDiscount,
+          };
+        }),
+      setCoupon: (couponCode, couponDiscount, couponMeta = null) =>
+        set({ couponCode, couponDiscount, couponMeta }),
+      syncWithProducts: (products) =>
+        set((state) => {
+          if (!products.length || state.items.length === 0) return state;
+          const byId = new Map(products.map((p) => [p.id, p]));
+          let changed = false;
+          const nextItems = state.items.map((item) => {
+            const p = byId.get(item.id);
+            if (!p) return item;
+            const cappedQty = p.stock > 0 ? Math.min(item.quantity, p.stock, 50) : item.quantity;
+            if (cappedQty !== item.quantity || p.price !== item.price) {
+              changed = true;
+              return { ...item, price: p.price, quantity: cappedQty };
+            }
+            return item;
+          });
+          if (!changed) return state;
+          return {
+            items: nextItems,
+            couponDiscount: state.couponMeta
+              ? computeCouponDiscount(nextItems, state.couponMeta)
+              : state.couponDiscount,
+          };
+        }),
+      clearCart: () => set({ items: [], couponCode: null, couponDiscount: 0, couponMeta: null }),
     }),
     { name: 'veloura-cart' }
   )
@@ -293,6 +368,7 @@ interface OrderStore {
     coupon_code?: string | null;
     payment_proof_url?: string | null;
     customer_email?: string | null;
+    dpdp_consent?: boolean;
   }) => Promise<{ data?: Order; error?: string }>;
   updateOrder: (
     id: string,
@@ -339,6 +415,7 @@ export const useOrderStore = create<OrderStore>((set) => ({
           coupon_code: payload.coupon_code || null,
           payment_proof_url: payload.payment_proof_url || null,
           customer_email: payload.customer_email || null,
+          dpdp_consent: payload.dpdp_consent ?? true,
         }),
       });
       const json = await res.json();
@@ -379,7 +456,9 @@ interface ProductStore {
   products: Product[];
   categories: Category[];
   loading: boolean;
+  loaded: boolean;
   fetchProducts: (includeInactive?: boolean) => Promise<void>;
+  hydrateCatalog: (products: Product[], categories: Category[]) => void;
   addProduct: (product: Partial<Product>) => Promise<{ data?: Product; error?: string }>;
   updateProduct: (id: string, updates: Partial<Product>) => Promise<{ data?: Product; error?: string }>;
   deleteProduct: (id: string) => Promise<{ error?: string }>;
@@ -413,12 +492,19 @@ export const useProductStore = create<ProductStore>((set) => ({
   products: fallbackProducts,
   categories: fallbackCategories,
   loading: false,
+  loaded: false,
+  hydrateCatalog: (products, categories) =>
+    set({
+      products: products.length > 0 ? products : fallbackProducts,
+      categories: categories.length > 0 ? categories : fallbackCategories,
+      loaded: true,
+    }),
   fetchProducts: async (includeInactive = false) => {
     set({ loading: true });
     try {
       const [prodRes, catRes] = await Promise.all([
         fetch(`/api/products${includeInactive ? '?includeInactive=true' : ''}`),
-        fetch('/api/admin/categories'),
+        fetch('/api/categories'),
       ]);
 
       const prodData = prodRes.ok ? await prodRes.json() : null;
@@ -432,9 +518,10 @@ export const useProductStore = create<ProductStore>((set) => ({
         categories:
           Array.isArray(catData) && catData.length > 0 ? catData : fallbackCategories,
         loading: false,
+        loaded: true,
       });
     } catch {
-      set({ products: fallbackProducts, categories: fallbackCategories, loading: false });
+      set({ products: fallbackProducts, categories: fallbackCategories, loading: false, loaded: true });
     }
   },
   addProduct: async (product) => {

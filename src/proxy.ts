@@ -20,6 +20,22 @@ function buildCspHeader(): string {
   return directives.join('; ');
 }
 
+function applySecurityHeaders(response: NextResponse, noStore = false): NextResponse {
+  response.headers.set('Content-Security-Policy', buildCspHeader());
+  response.headers.set('X-Frame-Options', 'DENY');
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), browsing-topics=()');
+  response.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  if (noStore) {
+    response.headers.set('Cache-Control', 'no-store, max-age=0');
+  }
+  if (process.env.NODE_ENV === 'production') {
+    response.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  }
+  return response;
+}
+
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({
     request: {
@@ -27,47 +43,70 @@ export async function proxy(request: NextRequest) {
     },
   });
 
+  const pathname = request.nextUrl.pathname;
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+  const isPrivateRoute = isAdminRoute || pathname.startsWith('/account') || pathname.startsWith('/api/admin');
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-  if (supabaseUrl && supabaseAnonKey) {
-    try {
-      const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
-        cookies: {
-          getAll() {
-            return request.cookies.getAll();
-          },
-          setAll(cookiesToSet) {
-            cookiesToSet.forEach(({ name, value }) => {
-              request.cookies.set(name, value);
-            });
-            response = NextResponse.next({
-              request,
-            });
-            cookiesToSet.forEach(({ name, value, options }) => {
-              response.cookies.set(name, value, options);
-            });
-          },
+  if (!supabaseUrl || !supabaseAnonKey) {
+    if (isAdminRoute) {
+      const loginUrl = new URL('/login?next=/admin', request.url);
+      return applySecurityHeaders(NextResponse.redirect(loginUrl), true);
+    }
+    return applySecurityHeaders(response, isPrivateRoute);
+  }
+
+  try {
+    const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
         },
-      });
-      await supabase.auth.getUser();
-    } catch {
-      // Fail open for static browsing if Supabase is temporarily unreachable;
-      // protected routes re-verify auth server-side.
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) => {
+            request.cookies.set(name, value);
+          });
+          response = NextResponse.next({
+            request,
+          });
+          cookiesToSet.forEach(({ name, value, options }) => {
+            response.cookies.set(name, value, options);
+          });
+        },
+      },
+    });
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (isAdminRoute) {
+      if (!user) {
+        const loginUrl = new URL(`/login?next=${encodeURIComponent(pathname)}`, request.url);
+        return applySecurityHeaders(NextResponse.redirect(loginUrl), true);
+      }
+
+      const { data: profile } = await supabase
+        .from('users')
+        .select('is_admin, is_active')
+        .eq('id', user.id)
+        .single();
+
+      if (!profile?.is_admin || profile.is_active === false) {
+        return applySecurityHeaders(NextResponse.redirect(new URL('/', request.url)), true);
+      }
+    }
+  } catch {
+    // Fail closed for protected admin pages; fail open for public browsing
+    if (isAdminRoute) {
+      const loginUrl = new URL('/login?next=/admin', request.url);
+      return applySecurityHeaders(NextResponse.redirect(loginUrl), true);
     }
   }
 
-  response.headers.set('Content-Security-Policy', buildCspHeader());
-  response.headers.set('X-Frame-Options', 'DENY');
-  response.headers.set('X-Content-Type-Options', 'nosniff');
-  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), browsing-topics=()');
-  response.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-  if (process.env.NODE_ENV === 'production') {
-    response.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
-  }
-
-  return response;
+  return applySecurityHeaders(response, isPrivateRoute);
 }
 
 export const config = {

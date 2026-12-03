@@ -38,7 +38,7 @@ export default function ProductCard({
 
   const handleAdd = () => {
     if (isOutOfStock) return;
-    addToCart({ id, name, price, quantity: 1, image });
+    addToCart({ id, name, price, quantity: 1, image }, stock);
     pushToast(`${name} added to your bag`);
   };
 

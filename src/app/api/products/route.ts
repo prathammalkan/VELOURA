@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import {
-  checkRateLimit,
+  checkDistributedRateLimit,
   getClientIp,
   productCreateSchema,
   productUpdateSchema,
+  sanitizeDbError,
   verifySameOrigin,
 } from '@/lib/security';
 import {
@@ -38,12 +39,11 @@ export async function GET(req: Request) {
 
     const { data, error } = await query;
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to load products') }, { status: 500 });
     }
     return NextResponse.json(data || []);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to load products';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Failed to load products') }, { status: 500 });
   }
 }
 
@@ -52,7 +52,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`admin-products:${getClientIp(req)}`, 30, 60_000);
+  const limit = await checkDistributedRateLimit(`admin-products:${getClientIp(req)}`, 30, 60_000);
   if (!limit.allowed) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
@@ -79,7 +79,7 @@ export async function POST(req: Request) {
       .single();
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to create product') }, { status: 400 });
     }
 
     await recordAuditLog(auth.supabase, auth.user, 'CREATE_PRODUCT', 'product', data.id, {
@@ -89,8 +89,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json(data, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to create product';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Failed to create product') }, { status: 500 });
   }
 }
 
@@ -99,7 +98,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`admin-products:${getClientIp(req)}`, 40, 60_000);
+  const limit = await checkDistributedRateLimit(`admin-products:${getClientIp(req)}`, 40, 60_000);
   if (!limit.allowed) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
@@ -128,14 +127,13 @@ export async function PATCH(req: Request) {
       .single();
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to update product') }, { status: 400 });
     }
 
     await recordAuditLog(auth.supabase, auth.user, 'UPDATE_PRODUCT', 'product', id, updates);
     return NextResponse.json(data);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to update product';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Failed to update product') }, { status: 500 });
   }
 }
 
@@ -144,7 +142,7 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`admin-products:${getClientIp(req)}`, 30, 60_000);
+  const limit = await checkDistributedRateLimit(`admin-products:${getClientIp(req)}`, 30, 60_000);
   if (!limit.allowed) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
@@ -164,13 +162,12 @@ export async function DELETE(req: Request) {
 
     const { error } = await auth.supabase.from('products').delete().eq('id', idCheck.data);
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to delete product') }, { status: 400 });
     }
 
     await recordAuditLog(auth.supabase, auth.user, 'DELETE_PRODUCT', 'product', idCheck.data);
     return NextResponse.json({ success: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to delete product';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Failed to delete product') }, { status: 500 });
   }
 }

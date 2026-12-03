@@ -175,7 +175,18 @@ export default function AdminSettingsAndAudit({
           </div>
         </div>
 
-        <div className="flex justify-end pt-3 border-t border-blush/20">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-blush/20">
+          <label className="flex items-center gap-2.5 text-sm text-primary cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={Boolean(form.maintenance_mode)}
+              onChange={(e) => setForm({ ...form, maintenance_mode: e.target.checked })}
+              className="accent-gold w-4 h-4 rounded"
+            />
+            <span>
+              Maintenance Notice Mode <span className="text-xs text-secondary">(displays storefront maintenance banner)</span>
+            </span>
+          </label>
           <Button type="submit" disabled={saving}>
             <Save className="w-4 h-4" />
             {saving ? 'Saving Settings...' : 'Save & Publish Settings'}

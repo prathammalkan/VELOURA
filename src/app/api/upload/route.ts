@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server';
 import {
-  checkRateLimit,
+  checkDistributedRateLimit,
   getClientIp,
+  sanitizeDbError,
   validateUploadedImage,
   verifySameOrigin,
 } from '@/lib/security';
 import {
-  createSupabaseForRequest,
   recordAuditLog,
   requireAdmin,
+  tryCreateAdminClient,
 } from '@/lib/supabase/server';
 
 export async function POST(req: Request) {
@@ -16,7 +17,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`upload:${getClientIp(req)}`, 15, 60_000);
+  const limit = await checkDistributedRateLimit(`upload:${getClientIp(req)}`, 15, 60_000);
   if (!limit.allowed) {
     return NextResponse.json({ error: 'Too many upload attempts. Please wait.' }, { status: 429 });
   }
@@ -54,7 +55,7 @@ export async function POST(req: Request) {
         });
 
       if (uploadError) {
-        return NextResponse.json({ error: uploadError.message }, { status: 500 });
+        return NextResponse.json({ error: sanitizeDbError(uploadError, 'Asset upload failed') }, { status: 500 });
       }
 
       const { data: pub } = auth.supabase.storage.from('veloura-assets').getPublicUrl(filePath);
@@ -62,11 +63,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, url: pub.publicUrl, path: filePath });
     }
 
-    // Payment proofs go into private payment-proofs bucket (with fallback path if bucket missing)
-    const { supabase } = await createSupabaseForRequest(req);
-    const fileName = `proofs/${crypto.randomUUID()}.${validated.extension}`;
+    // Payment proofs go into private payment-proofs bucket strictly via service_role
+    const adminClient = tryCreateAdminClient();
+    if (!adminClient) {
+      return NextResponse.json(
+        { error: 'Payment proof upload is unavailable: missing server storage credentials.' },
+        { status: 503 }
+      );
+    }
 
-    const { error: proofError } = await supabase.storage
+    const fileName = `proofs/${crypto.randomUUID()}.${validated.extension}`;
+    const { error: proofError } = await adminClient.storage
       .from('payment-proofs')
       .upload(fileName, validated.buffer, {
         contentType: validated.contentType,
@@ -75,12 +82,11 @@ export async function POST(req: Request) {
       });
 
     if (proofError) {
-      return NextResponse.json({ error: proofError.message }, { status: 500 });
+      return NextResponse.json({ error: sanitizeDbError(proofError, 'Failed to store payment proof') }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, url: fileName, path: fileName });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Upload failed';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Upload failed') }, { status: 500 });
   }
 }

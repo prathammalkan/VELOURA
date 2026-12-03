@@ -174,9 +174,10 @@ CREATE TABLE IF NOT EXISTS public.coupons (
 ALTER TABLE public.coupons ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public can view active coupons" ON public.coupons;
-CREATE POLICY "Public can view active coupons"
+DROP POLICY IF EXISTS "Admins can view coupons" ON public.coupons;
+CREATE POLICY "Admins can view coupons"
   ON public.coupons FOR SELECT
-  USING (is_active = TRUE OR (SELECT private.is_admin()));
+  USING ((SELECT private.is_admin()));
 
 DROP POLICY IF EXISTS "Admins can manage coupons" ON public.coupons;
 CREATE POLICY "Admins can manage coupons"
@@ -201,6 +202,8 @@ ALTER TABLE public.orders
   ADD COLUMN IF NOT EXISTS tracking_number TEXT,
   ADD COLUMN IF NOT EXISTS admin_notes TEXT,
   ADD COLUMN IF NOT EXISTS customer_email TEXT,
+  ADD COLUMN IF NOT EXISTS stock_restored BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS dpdp_consent_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
@@ -247,7 +250,7 @@ CREATE TABLE IF NOT EXISTS public.reviews (
   rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
   title TEXT DEFAULT '',
   comment TEXT NOT NULL,
-  is_approved BOOLEAN NOT NULL DEFAULT TRUE,
+  is_approved BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -261,7 +264,8 @@ CREATE POLICY "Public can view approved reviews"
 DROP POLICY IF EXISTS "Authenticated users can create reviews" ON public.reviews;
 CREATE POLICY "Authenticated users can create reviews"
   ON public.reviews FOR INSERT
-  WITH CHECK ((SELECT auth.uid()) = user_id OR user_id IS NULL);
+  TO authenticated
+  WITH CHECK ((SELECT auth.uid()) = user_id AND is_approved = FALSE);
 
 DROP POLICY IF EXISTS "Admins can manage reviews" ON public.reviews;
 CREATE POLICY "Admins can manage reviews"
@@ -297,10 +301,10 @@ CREATE TABLE IF NOT EXISTS public.store_settings (
   id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   store_name TEXT NOT NULL DEFAULT 'Veloura Luxury',
   announcement_text TEXT NOT NULL DEFAULT 'Free Shipping on all orders above ₹999 | Use code VELOURA10 for 10% off',
-  upi_id TEXT NOT NULL DEFAULT '7977036308@fam',
-  whatsapp_number TEXT NOT NULL DEFAULT '917977036308',
-  support_email TEXT NOT NULL DEFAULT 'support@veloura.com',
-  support_phone TEXT NOT NULL DEFAULT '+91 79770-36308',
+  upi_id TEXT NOT NULL DEFAULT 'veloura@upi',
+  whatsapp_number TEXT NOT NULL DEFAULT '919000000000',
+  support_email TEXT NOT NULL DEFAULT 'concierge@velouraluxury.com',
+  support_phone TEXT NOT NULL DEFAULT '+91 90000-00000',
   gpay_qr_url TEXT DEFAULT '',
   free_shipping_threshold NUMERIC NOT NULL DEFAULT 999,
   shipping_fee NUMERIC NOT NULL DEFAULT 79,
@@ -374,9 +378,8 @@ DROP POLICY IF EXISTS "Admins can delete assets" ON storage.objects;
 CREATE POLICY "Admins can delete assets" ON storage.objects FOR DELETE
   USING (bucket_id = 'veloura-assets' AND (SELECT private.is_admin()));
 
+-- Direct anonymous storage uploads are prohibited; /api/upload handles payment proofs via service_role
 DROP POLICY IF EXISTS "Users can upload payment proofs" ON storage.objects;
-CREATE POLICY "Users can upload payment proofs" ON storage.objects FOR INSERT
-  WITH CHECK (bucket_id = 'payment-proofs');
 
 DROP POLICY IF EXISTS "Admins can view payment proofs" ON storage.objects;
 CREATE POLICY "Admins can view payment proofs" ON storage.objects FOR SELECT
@@ -411,6 +414,14 @@ DECLARE
   v_order_id UUID;
   v_order_number TEXT;
 BEGIN
+  IF p_user_id IS NOT NULL AND (SELECT auth.uid()) IS NOT NULL AND p_user_id <> (SELECT auth.uid()) THEN
+    RAISE EXCEPTION 'Unauthorized user mismatch';
+  END IF;
+
+  IF p_payment_proof_url IS NOT NULL AND length(p_payment_proof_url) > 0 AND p_payment_proof_url !~ '^proofs/[0-9a-f-]+\.(jpg|png|webp)$' THEN
+    RAISE EXCEPTION 'Invalid payment proof reference';
+  END IF;
+
   IF p_items IS NULL OR jsonb_array_length(p_items) = 0 THEN
     RAISE EXCEPTION 'Order must include at least one item';
   END IF;
@@ -510,3 +521,6 @@ BEGIN
   RETURN QUERY SELECT v_order_id, v_order_number, v_total;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.create_secure_order(UUID, JSONB, JSONB, TEXT, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.create_secure_order(UUID, JSONB, JSONB, TEXT, TEXT, TEXT) TO service_role;

@@ -1,22 +1,41 @@
 import { NextResponse } from 'next/server';
 import {
-  checkRateLimit,
+  checkDistributedRateLimit,
   getClientIp,
   orderAdminUpdateSchema,
   orderCreateSchema,
+  sanitizeDbError,
   verifySameOrigin,
 } from '@/lib/security';
 import {
-  createSupabaseForRequest,
+  getOptionalUser,
   recordAuditLog,
   requireAdmin,
   requireAuthenticatedUser,
+  tryCreateAdminClient,
 } from '@/lib/supabase/server';
 import { sendOrderConfirmationEmail } from '@/lib/email';
 import { z } from 'zod';
 
+const SAFE_RPC_ERROR_PREFIXES = [
+  'Order must include at least one item',
+  'Invalid item quantity',
+  'Product not available',
+  'Insufficient stock',
+  'Invalid payment proof',
+];
+
+function extractSafeOrderError(message: string): string {
+  for (const prefix of SAFE_RPC_ERROR_PREFIXES) {
+    if (message.includes(prefix)) {
+      return message;
+    }
+  }
+  return 'Unable to place order. Please verify item availability and try again.';
+}
+
 export async function GET(req: Request) {
-  const limit = checkRateLimit(`orders-get:${getClientIp(req)}`, 60, 60_000);
+  const limit = await checkDistributedRateLimit(`orders-get:${getClientIp(req)}`, 60, 60_000);
   if (!limit.allowed) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
@@ -38,12 +57,11 @@ export async function GET(req: Request) {
 
     const { data, error } = await query;
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to load orders') }, { status: 500 });
     }
     return NextResponse.json(data || []);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to load orders';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Failed to load orders') }, { status: 500 });
   }
 }
 
@@ -52,11 +70,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`orders-post:${getClientIp(req)}`, 10, 60_000);
+  const limit = await checkDistributedRateLimit(`orders-post:${getClientIp(req)}`, 10, 60_000);
   if (!limit.allowed) {
     return NextResponse.json(
       { error: 'Too many checkout attempts. Please wait a minute and retry.' },
       { status: 429 }
+    );
+  }
+
+  const adminClient = tryCreateAdminClient();
+  if (!adminClient) {
+    return NextResponse.json(
+      { error: 'Checkout service is not configured. Missing server service-role credentials.' },
+      { status: 503 }
     );
   }
 
@@ -70,17 +96,12 @@ export async function POST(req: Request) {
       );
     }
 
-    const { supabase, bearerToken } = await createSupabaseForRequest(req);
-    const { data: userData } = bearerToken
-      ? await supabase.auth.getUser(bearerToken)
-      : await supabase.auth.getUser();
-    const user = userData?.user || null;
-
+    const { user } = await getOptionalUser(req);
     const { items, shipping, coupon_code, payment_proof_url, customer_email } = parsed.data;
     const emailToSave = customer_email || shipping.email || user?.email || null;
 
-    // Prefer atomic DB RPC that locks product rows, recalculates prices & coupons, and decrements stock
-    const { data: rpcRows, error: rpcError } = await supabase.rpc('create_secure_order', {
+    // Invoke hardened create_secure_order exclusively via server-side service_role client
+    const { data: rpcRows, error: rpcError } = await adminClient.rpc('create_secure_order', {
       p_user_id: user?.id ?? null,
       p_items: items,
       p_shipping: shipping,
@@ -89,136 +110,31 @@ export async function POST(req: Request) {
       p_customer_email: emailToSave,
     });
 
-    if (!rpcError && Array.isArray(rpcRows) && rpcRows.length > 0) {
-      const created = rpcRows[0] as { order_id: string; order_number: string; total_amount: number };
-      if (emailToSave) {
-        await sendOrderConfirmationEmail(emailToSave, created.order_number || created.order_id, created.total_amount);
-      }
-      return NextResponse.json(
-        {
-          success: true,
-          order: {
-            id: created.order_id,
-            order_number: created.order_number,
-            total: created.total_amount,
-            status: 'Pending Verification',
-          },
-        },
-        { status: 201 }
-      );
+    if (rpcError || !Array.isArray(rpcRows) || rpcRows.length === 0) {
+      const msg = rpcError?.message || 'Could not place order';
+      console.error('[ORDER_CREATE_ERROR]', msg);
+      return NextResponse.json({ error: extractSafeOrderError(msg) }, { status: 400 });
     }
 
-    // Safe server-verified fallback if migration 01 RPC is not yet applied on the DB
-    const productIds = items.map((i) => i.id);
-    const { data: dbProducts, error: prodErr } = await supabase
-      .from('products')
-      .select('id, name, price, image, stock, is_active')
-      .in('id', productIds);
-
-    if (prodErr || !dbProducts || dbProducts.length === 0) {
-      return NextResponse.json(
-        { error: rpcError?.message || 'Unable to verify product catalog for checkout.' },
-        { status: 400 }
-      );
-    }
-
-    const productMap = new Map(dbProducts.map((p) => [p.id, p]));
-    let subtotal = 0;
-    const verifiedItems = [];
-
-    for (const item of items) {
-      const p = productMap.get(item.id);
-      if (!p || p.is_active === false) {
-        return NextResponse.json({ error: `Product unavailable: ${item.id}` }, { status: 400 });
-      }
-      if (typeof p.stock === 'number' && p.stock < item.quantity) {
-        return NextResponse.json({ error: `Insufficient stock for ${p.name}` }, { status: 400 });
-      }
-      subtotal += Number(p.price) * item.quantity;
-      verifiedItems.push({
-        id: p.id,
-        name: p.name,
-        price: Number(p.price),
-        quantity: item.quantity,
-        image: p.image || '',
-      });
-    }
-
-    let discount = 0;
-    let appliedCoupon: string | null = null;
-    if (coupon_code) {
-      const { data: coupon } = await supabase
-        .from('coupons')
-        .select('*')
-        .ilike('code', coupon_code.trim())
-        .eq('is_active', true)
-        .single();
-      if (coupon && subtotal >= Number(coupon.min_order_amount || 0)) {
-        if (!coupon.expires_at || new Date(coupon.expires_at) > new Date()) {
-          if (!coupon.usage_limit || coupon.used_count < coupon.usage_limit) {
-            appliedCoupon = coupon.code;
-            discount =
-              coupon.discount_type === 'percent'
-                ? Math.round((subtotal * Number(coupon.discount_value)) / 100)
-                : Math.min(subtotal, Number(coupon.discount_value));
-            if (coupon.max_discount) {
-              discount = Math.min(discount, Number(coupon.max_discount));
-            }
-          }
-        }
-      }
-    }
-
-    const { data: settingsRow } = await supabase
-      .from('store_settings')
-      .select('free_shipping_threshold, shipping_fee')
-      .eq('id', 1)
-      .single();
-
-    const freeThreshold = Number(settingsRow?.free_shipping_threshold ?? 999);
-    const baseShipping = Number(settingsRow?.shipping_fee ?? 79);
-    const shippingFee = subtotal - discount >= freeThreshold ? 0 : baseShipping;
-    const total = Math.max(0, subtotal - discount + shippingFee);
-    const orderNumber = `VLR-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${crypto
-      .randomUUID()
-      .slice(0, 5)
-      .toUpperCase()}`;
-
-    const { data: inserted, error: insertError } = await supabase
-      .from('orders')
-      .insert({
-        user_id: user?.id ?? null,
-        order_number: orderNumber,
-        status: 'Pending Verification',
-        total,
-        subtotal,
-        discount_amount: discount,
-        shipping_fee: shippingFee,
-        coupon_code: appliedCoupon,
-        payment_status: payment_proof_url ? 'Pending Review' : 'Unpaid',
-        payment_proof_url: payment_proof_url || null,
-        items: verifiedItems,
-        shipping_details: shipping,
-        customer_email: emailToSave,
-      })
-      .select()
-      .single();
-
-    if (insertError || !inserted) {
-      return NextResponse.json(
-        { error: insertError?.message || 'Could not save order' },
-        { status: 400 }
-      );
-    }
-
+    const created = rpcRows[0] as { order_id: string; order_number: string; total_amount: number };
     if (emailToSave) {
-      await sendOrderConfirmationEmail(emailToSave, inserted.order_number || inserted.id, total);
+      await sendOrderConfirmationEmail(emailToSave, created.order_number || created.order_id, created.total_amount);
     }
 
-    return NextResponse.json({ success: true, order: inserted }, { status: 201 });
+    return NextResponse.json(
+      {
+        success: true,
+        order: {
+          id: created.order_id,
+          order_number: created.order_number,
+          total: created.total_amount,
+          status: 'Pending Verification',
+        },
+      },
+      { status: 201 }
+    );
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Checkout failed';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Checkout failed') }, { status: 500 });
   }
 }
 
@@ -243,6 +159,18 @@ export async function PATCH(req: Request) {
     }
 
     const { id, ...updates } = parsed.data;
+
+    // Fetch existing order state before updating so cancellation stock restoration runs at most once
+    const { data: existingOrder, error: fetchError } = await auth.supabase
+      .from('orders')
+      .select('id, status, items, stock_restored')
+      .eq('id', id)
+      .single();
+
+    if (fetchError || !existingOrder) {
+      return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+    }
+
     const { data, error } = await auth.supabase
       .from('orders')
       .update({ ...updates, updated_at: new Date().toISOString() })
@@ -251,14 +179,55 @@ export async function PATCH(req: Request) {
       .single();
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to update order') }, { status: 400 });
     }
 
-    await recordAuditLog(auth.supabase, auth.user, 'UPDATE_ORDER', 'order', id, updates);
-    return NextResponse.json(data);
+    let stockRestored = false;
+    const isCancelling =
+      updates.status === 'Cancelled' &&
+      existingOrder.status !== 'Cancelled' &&
+      existingOrder.stock_restored !== true;
+
+    if (isCancelling) {
+      const adminClient = tryCreateAdminClient() ?? auth.supabase;
+      const { data: restoredByRpc, error: restoreRpcErr } = await adminClient.rpc('restore_order_stock', {
+        p_order_id: id,
+      });
+
+      if (!restoreRpcErr && restoredByRpc === true) {
+        stockRestored = true;
+      } else {
+        // Fallback restoration if migration 02 RPC hasn't been applied yet
+        const items = Array.isArray(existingOrder.items)
+          ? (existingOrder.items as Array<{ id?: string; quantity?: number }>)
+          : [];
+        for (const item of items) {
+          const qty = Number(item.quantity || 0);
+          if (!item.id || qty <= 0) continue;
+          const { data: prod } = await adminClient
+            .from('products')
+            .select('id, stock')
+            .eq('id', item.id)
+            .single();
+          if (prod && typeof prod.stock === 'number') {
+            await adminClient
+              .from('products')
+              .update({ stock: prod.stock + qty, updated_at: new Date().toISOString() })
+              .eq('id', prod.id);
+          }
+        }
+        await adminClient.from('orders').update({ stock_restored: true }).eq('id', id);
+        stockRestored = true;
+      }
+    }
+
+    await recordAuditLog(auth.supabase, auth.user, 'UPDATE_ORDER', 'order', id, {
+      ...updates,
+      ...(stockRestored ? { stock_restored: true } : {}),
+    });
+    return NextResponse.json({ ...data, stock_restored: stockRestored || data.stock_restored });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to update order';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Failed to update order') }, { status: 500 });
   }
 }
 
@@ -281,13 +250,12 @@ export async function DELETE(req: Request) {
 
     const { error } = await auth.supabase.from('orders').delete().eq('id', idCheck.data);
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: sanitizeDbError(error, 'Failed to delete order') }, { status: 400 });
     }
 
     await recordAuditLog(auth.supabase, auth.user, 'DELETE_ORDER', 'order', idCheck.data);
     return NextResponse.json({ success: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to delete order';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: sanitizeDbError(err, 'Failed to delete order') }, { status: 500 });
   }
 }

@@ -175,12 +175,39 @@ export const defaultStoreSettings: StoreSettings = {
   id: 1,
   store_name: 'Veloura Luxury',
   announcement_text: 'Free Shipping on all orders above ₹999 | Use code VELOURA10 for 10% off',
-  upi_id: '7977036308@fam',
-  whatsapp_number: '917977036308',
-  support_email: 'support@veloura.com',
-  support_phone: '+91 79770-36308',
+  upi_id: 'veloura@upi',
+  whatsapp_number: '919000000000',
+  support_email: 'concierge@velouraluxury.com',
+  support_phone: '+91 90000-00000',
   gpay_qr_url: '',
   free_shipping_threshold: 999,
   shipping_fee: 79,
   maintenance_mode: false,
 };
+
+export const HELP_FAQS = [
+  {
+    q: 'How long does shipping take?',
+    a: 'Standard insured shipping takes 4–6 business days across India. Orders are dispatched within 24 hours of payment verification.',
+  },
+  {
+    q: 'What is your return & exchange policy?',
+    a: 'We offer a 7-day easy return or exchange policy. Pieces must remain unworn in their original velvet pouch with tags intact.',
+  },
+  {
+    q: 'How do I track my order?',
+    a: 'Use our Track Order page anytime with your Order Number and checkout phone/email, or check your Order History inside My Account.',
+  },
+  {
+    q: 'Is Veloura jewellery anti-tarnish & skin-safe?',
+    a: 'Yes. Every piece uses 18k gold PVD vermeil over hypoallergenic, nickel-free cores designed to resist tarnish from everyday wear.',
+  },
+  {
+    q: 'How do I pay for my order?',
+    a: 'At checkout, scan our official UPI QR or use our UPI ID via GPay, PhonePe, or Paytm, then upload your payment screenshot.',
+  },
+  {
+    q: 'Can I modify or cancel my order?',
+    a: 'Orders can be modified or cancelled within 12 hours of placement before dispatch. Message our WhatsApp concierge with your Order ID.',
+  },
+];
