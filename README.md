@@ -1,5 +1,10 @@
 # VELOURA — Luxury Jewellery E-Commerce Storefront
 
+[![CI](https://github.com/prathammalkan/VELOURA/actions/workflows/ci.yml/badge.svg)](https://github.com/prathammalkan/VELOURA/actions/workflows/ci.yml)
+[![Live Production](https://img.shields.io/badge/Live-Vercel-000000?style=flat-square&logo=vercel)](https://veloura-orpin-chi.vercel.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
+[![Security Policy](https://img.shields.io/badge/Security-Policy-green.svg?style=flat-square)](./SECURITY.md)
+
 > A server-rendered luxury jewellery storefront built with Next.js 16, TypeScript, Framer Motion, Zustand, and PostgreSQL/Supabase with defense-in-depth RPC & RLS hardening.
 
 **Live Production:** https://veloura-orpin-chi.vercel.app
