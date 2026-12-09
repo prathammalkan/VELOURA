@@ -1,36 +1,63 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# VELOURA — Luxury Jewellery E-Commerce Storefront
 
-## Getting Started
+> A server-rendered luxury jewellery storefront built with Next.js 16, TypeScript, Framer Motion, Zustand, and PostgreSQL/Supabase with defense-in-depth RPC & RLS hardening.
 
-First, run the development server:
+**Live Production:** https://veloura-orpin-chi.vercel.app
+
+---
+
+## Architecture & Security Highlights
+
+* **SSR Storefront & SEO/AEO:** Server-rendered catalog & product routes (`/`, `/shop`, `/product/[id]`), dynamic `sitemap.ts`, `robots.ts`, and `llms.txt`.
+* **Privileged Order & Coupon Boundary:**
+  * Checkout, coupon computation, order tracking, newsletter management, and uploads route exclusively through Next.js API Route Handlers with Zod validation, same-origin checks, and distributed rate limiting (`@upstash/ratelimit`).
+  * Hardened database migration ([`02_security_and_dpdp_hardening.sql`](./supabase/migrations/02_security_and_dpdp_hardening.sql)) revokes direct `create_secure_order` execution from `PUBLIC`, `anon`, and `authenticated`, locks `coupons`/`reviews` RLS, and restricts storage uploads.
+* **Accurate Cart & Cancellation Stock Integrity:** Idempotent stock restoration on order cancellation and deterministic wishlist/cart pricing calculations.
+* **DPDP Privacy & User Rights:** Dedicated `/privacy`, `/terms`, `/returns`, `/unsubscribe`, and authenticated `/api/account` management routes.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| Framework | Next.js 16 · React 19 · TypeScript 5 |
+| State & Styling | Zustand · Tailwind CSS v4 · Framer Motion |
+| Backend & DB | Next.js Route Handlers · Supabase (PostgreSQL + RLS + SSR) |
+| Validation | Zod v4 · Upstash Redis Rate Limiting |
+
+---
+
+## Documentation
+
+* [Homepage UI Spec](./docs/homepage_ui_prompt.md)
+* [Sitemap](./docs/sitemap.md)
+* [UI System Spec](./docs/ui_system_prompt.md)
+
+---
+
+## Local Setup & Verification
+
+```bash
+git clone https://github.com/prathammalkan/VELOURA.git
+cd VELOURA
+npm ci
+```
+
+Configure `.env.local` with `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL`, and optional Upstash Redis keys before running checkout routes.
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+
+# Verification checks
+npm run lint
+npx tsc --noEmit
+npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Security & License
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+* Security disclosure guidelines: [SECURITY.md](./SECURITY.md)
+* License: [MIT](./LICENSE)
