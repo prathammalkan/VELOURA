@@ -5,20 +5,55 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 [![Security Policy](https://img.shields.io/badge/Security-Policy-green.svg?style=flat-square)](./SECURITY.md)
 
-> A server-rendered luxury jewellery storefront built with Next.js 16, TypeScript, Framer Motion, Zustand, and PostgreSQL/Supabase with defense-in-depth RPC & RLS hardening.
+> A server-rendered luxury jewellery storefront built with Next.js 16, TypeScript, Framer Motion, Zustand, and PostgreSQL/Supabase with defense-in-depth RPC, coupon, inventory, and RLS hardening.
 
 **Live Production:** https://veloura-orpin-chi.vercel.app
 
 ---
 
-## Architecture & Security Highlights
+## Motive
 
-* **SSR Storefront & SEO/AEO:** Server-rendered catalog & product routes (`/`, `/shop`, `/product/[id]`), dynamic `sitemap.ts`, `robots.ts`, and `llms.txt`.
-* **Privileged Order & Coupon Boundary:**
-  * Checkout, coupon computation, order tracking, newsletter management, and uploads route exclusively through Next.js API Route Handlers with Zod validation, same-origin checks, and distributed rate limiting (`@upstash/ratelimit`).
-  * Hardened database migration ([`02_security_and_dpdp_hardening.sql`](./supabase/migrations/02_security_and_dpdp_hardening.sql)) revokes direct `create_secure_order` execution from `PUBLIC`, `anon`, and `authenticated`, locks `coupons`/`reviews` RLS, and restricts storage uploads.
-* **Accurate Cart & Cancellation Stock Integrity:** Idempotent stock restoration on order cancellation and deterministic wishlist/cart pricing calculations.
-* **DPDP Privacy & User Rights:** Dedicated `/privacy`, `/terms`, `/returns`, `/unsubscribe`, and authenticated `/api/account` management routes.
+Client-side e-commerce carts often expose pricing, promo-code calculations, and stock decrements to tampering or race conditions under concurrent checkouts.  
+**VELOURA** combines an editorial, motion-rich luxury shopping experience with a **strictly server-enforced checkout and inventory architecture** where totals, discounts, stock locking, cancellations, and admin controls execute inside hardened API Route Handlers and restricted Supabase RPCs.
+
+---
+
+## What It Contains
+
+* **Storefront & Discovery Routes:** Home (`/`), Filterable Catalog (`/shop`), Product Detail SSR (`/product/[id]`), Persistent Cart (`/cart`), Checkout (`/checkout`), Public Order Tracking (`/track`), Customer Account (`/account`), Login (`/login`).
+* **Support, Legal & SEO/AEO Routes:** `/help`, `/returns`, `/privacy`, `/terms`, `/unsubscribe`, `robots.txt`, `sitemap.xml`, `llms.txt`.
+* **Admin Operations Portal (`/admin`):** Manage categories, products, users, order statuses, site settings, and media uploads.
+* **Server API Handlers (`src/app/api/`):** `products`, `categories`, `coupons`, `orders`, `orders/track`, `reviews`, `newsletter`, `newsletter/unsubscribe`, `account`, `settings`, `upload`, plus `admin/categories`, `admin/overview`, `admin/users`.
+* **Database Hardening (`supabase/migrations/02_security_and_dpdp_hardening.sql`):** Service-role privilege isolation for checkout RPCs and tightened RLS policies.
+
+---
+
+## Core Use Cases
+
+1. **Luxury Catalog Browsing:** Explore curated fine jewellery collections with SSR metadata, category filters, and smooth transitions.
+2. **Tamper-Proof Transactional Checkout:** Apply coupons and place orders where final totals and inventory reservations are verified server-side.
+3. **Self-Service Order Tracking & Cancellations:** Track order fulfillment status without privilege leaks and restore stock idempotently upon cancellation.
+4. **Store Administration:** Add products/categories, upload media securely, moderate customer reviews, and oversee store KPIs.
+5. **DPDP Compliance:** Manage account privacy preferences and unsubscribe from newsletters with dedicated workflows.
+
+---
+
+## How It Works — Procedures & Workflows
+
+### 1. Checkout & Privileged Order RPC Flow
+1. Shopper builds cart state locally via `Zustand` and proceeds to `/checkout`.
+2. `POST /api/orders` validates input schemas with `Zod`, checks same-origin headers, and applies distributed rate limiting (`@upstash/ratelimit`).
+3. Prices and coupon eligibility are recalculated from authoritative Supabase tables rather than trusting client payload totals.
+4. Order creation executes via the `create_secure_order` RPC using privileged server credentials — direct `EXECUTE` on `create_secure_order` is explicitly revoked from `PUBLIC`, `anon`, and `authenticated`.
+
+### 2. Order Cancellation & Stock Integrity Procedure
+1. Authorized cancellation requests transition order state through validated handlers.
+2. Stock quantities are restored idempotently so duplicate requests cannot inflate inventory counts.
+
+### 3. Media Upload, Review & Privacy Procedure
+1. Admin media uploads pass through `/api/upload` and restricted Supabase Storage policies.
+2. `coupons` and `reviews` enforce RLS scoping to prevent unauthorized reads/writes.
+3. Users exercise DPDP account controls via `/api/account`, `/privacy`, and `/unsubscribe`.
 
 ---
 
@@ -29,7 +64,7 @@
 | Framework | Next.js 16 · React 19 · TypeScript 5 |
 | State & Styling | Zustand · Tailwind CSS v4 · Framer Motion |
 | Backend & DB | Next.js Route Handlers · Supabase (PostgreSQL + RLS + SSR) |
-| Validation | Zod v4 · Upstash Redis Rate Limiting |
+| Validation & Protection | Zod v4 · Upstash Redis Rate Limiting · Same-Origin Checks |
 
 ---
 
@@ -41,7 +76,7 @@
 
 ---
 
-## Local Setup & Verification
+## Local Setup & Verification Steps
 
 ```bash
 git clone https://github.com/prathammalkan/VELOURA.git
@@ -75,5 +110,5 @@ npm run build
 
 ## Security & License
 
-* Security disclosure guidelines: [SECURITY.md](./SECURITY.md)
+* Disclosure Policy: [SECURITY.md](./SECURITY.md)
 * License: [MIT](./LICENSE)
