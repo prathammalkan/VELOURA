@@ -49,7 +49,7 @@ cd VELOURA
 npm ci
 ```
 
-Configure `.env.local` with `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL`, and optional Upstash Redis keys before running checkout routes.
+Copy `.env.example` to `.env.local` and fill in your Supabase keys (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`), `NEXT_PUBLIC_SITE_URL`, and optional Upstash Redis keys before running checkout routes.
 
 ```bash
 npm run dev
@@ -57,8 +57,19 @@ npm run dev
 # Verification checks
 npm run lint
 npx tsc --noEmit
+npm test          # Vitest unit tests
 npm run build
 ```
+
+### Test coverage
+
+`npm test` runs Vitest unit tests against the security layer in [`src/lib/security.ts`](./src/lib/security.ts), the code that guards checkout, uploads and admin routes:
+
+* **Request trust:** client-IP extraction prefers platform headers and rejects malformed values; same-origin (CSRF) verification.
+* **Abuse controls:** rate-limiter window, per-key buckets and reset behaviour.
+* **Input safety:** text sanitising, CSV formula-injection escaping, image-URL allow-listing, and DB error redaction.
+* **Uploads:** magic-byte validation (a file claiming `image/png` with HTML contents is rejected).
+* **Schemas:** Zod rules for orders, shipping, coupons, reviews and categories.
 
 ---
 

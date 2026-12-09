@@ -28,6 +28,8 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm test
       - name: Production build check
         env:
           NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
