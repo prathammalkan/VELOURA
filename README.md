@@ -65,6 +65,7 @@ Client-side e-commerce carts often expose pricing, promo-code calculations, and 
 | State & Styling | Zustand · Tailwind CSS v4 · Framer Motion |
 | Backend & DB | Next.js Route Handlers · Supabase (PostgreSQL + RLS + SSR) |
 | Validation & Protection | Zod v4 · Upstash Redis Rate Limiting · Same-Origin Checks |
+| Verification | Vitest (`27` security tests) · Next.js Production Build (`32` routes) |
 
 ---
 
