@@ -42,7 +42,7 @@ Client-side e-commerce carts often expose pricing, promo-code calculations, and 
 
 ### 1. Checkout & Privileged Order RPC Flow
 1. Shopper builds cart state locally via `Zustand` and proceeds to `/checkout`.
-2. `POST /api/orders` validates input schemas with `Zod`, checks same-origin headers, and applies distributed rate limiting (`@upstash/ratelimit`).
+2. `POST /api/orders` validates input schemas with `Zod`, checks same-origin headers, and applies distributed rate limiting (Upstash Redis over its REST API, with a bounded in-memory fallback).
 3. Prices and coupon eligibility are recalculated from authoritative Supabase tables rather than trusting client payload totals.
 4. Order creation executes via the `create_secure_order` RPC using privileged server credentials — direct `EXECUTE` on `create_secure_order` is explicitly revoked from `PUBLIC`, `anon`, and `authenticated`.
 
