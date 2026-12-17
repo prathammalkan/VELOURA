@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { Minus, Plus, Tag, Trash2, X } from 'lucide-react';
 import Section from '@/components/ui/Section';
 import Button from '@/components/ui/Button';
+import { estimateCheckoutPricing } from '@/lib/checkout-pricing';
 import { useCartStore, useProductStore, useSettingsStore, useToastStore } from '@/lib/store';
 
 export default function Cart() {
@@ -65,11 +66,11 @@ export default function Cart() {
     };
   }, [couponCode, couponMeta, subtotal, setCoupon]);
 
-  const discounted = Math.max(0, subtotal - couponDiscount);
-  const freeShippingThreshold = settings.free_shipping_threshold || 999;
-  const shippingFee = discounted >= freeShippingThreshold || subtotal === 0 ? 0 : settings.shipping_fee || 79;
-  const total = discounted + shippingFee;
-  const remainingForFreeShipping = Math.max(0, freeShippingThreshold - discounted);
+  const { shippingFee, total, remainingForFreeShipping } = estimateCheckoutPricing(
+    subtotal,
+    couponDiscount,
+    settings,
+  );
 
   const hasOutOfStockItem = items.some((item) => {
     const live = productById.get(item.id);
