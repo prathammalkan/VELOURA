@@ -65,7 +65,7 @@ Client-side e-commerce carts often expose pricing, promo-code calculations, and 
 | State & Styling | Zustand · Tailwind CSS v4 · Framer Motion |
 | Backend & DB | Next.js Route Handlers · Supabase (PostgreSQL + RLS + SSR) |
 | Validation & Protection | Zod v4 · Upstash Redis Rate Limiting · Same-Origin Checks |
-| Verification | Vitest (`27` security tests) · Next.js Production Build (`32` routes) |
+| Verification | Vitest (security and checkout pricing tests) · Next.js Production Build (`32` routes) |
 
 ---
 
@@ -99,13 +99,14 @@ npm run build
 
 ### Test coverage
 
-`npm test` runs Vitest unit tests against the security layer in [`src/lib/security.ts`](./src/lib/security.ts), the code that guards checkout, uploads and admin routes:
+`npm test` runs storefront pricing regressions and unit tests against the security layer in [`src/lib/security.ts`](./src/lib/security.ts), the code that guards checkout, uploads and admin routes:
 
 * **Request trust:** client-IP extraction prefers platform headers and rejects malformed values; same-origin (CSRF) verification.
 * **Abuse controls:** rate-limiter window, per-key buckets and reset behaviour.
 * **Input safety:** text sanitising, CSV formula-injection escaping, image-URL allow-listing, and DB error redaction.
 * **Uploads:** magic-byte validation (a file claiming `image/png` with HTML contents is rejected).
 * **Schemas:** Zod rules for orders, shipping, coupons, reviews and categories.
+* **Cart and checkout pricing:** shared estimates honor configured zero shipping amounts and apply the shipping threshold after coupon discounts. Run `npm test -- test/checkout-pricing.test.ts` without database or payment credentials. For example, a ₹1,019 subtotal minus a ₹20 coupon qualifies for free shipping at ₹999; a ₹21 coupon leaves ₹998 and adds the default ₹79 shipping fee. The database still determines the final order total.
 
 ---
 

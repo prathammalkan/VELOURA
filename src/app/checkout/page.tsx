@@ -7,6 +7,7 @@ import { CheckCircle2, Copy, QrCode, ShieldCheck, Upload } from 'lucide-react';
 import Section from '@/components/ui/Section';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
+import { estimateCheckoutPricing } from '@/lib/checkout-pricing';
 import {
   useAuthStore,
   useCartStore,
@@ -49,12 +50,7 @@ export default function Checkout() {
   const setDetails = (next: ShippingDetails) => setDetailsDraft(next);
 
   const subtotal = items.reduce((acc, item) => acc + item.price * item.quantity, 0);
-  const discounted = Math.max(0, subtotal - couponDiscount);
-  const shippingFee =
-    discounted >= (settings.free_shipping_threshold || 999) || subtotal === 0
-      ? 0
-      : settings.shipping_fee || 79;
-  const total = discounted + shippingFee;
+  const { shippingFee, total } = estimateCheckoutPricing(subtotal, couponDiscount, settings);
 
   const validateStep1 = () => {
     if (!details.name.trim() || details.name.trim().length < 2) {
