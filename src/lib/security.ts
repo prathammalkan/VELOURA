@@ -284,7 +284,7 @@ export const orderCreateSchema = z.object({
     .optional()
     .nullable(),
   customer_email: z.string().trim().email().max(160).optional().nullable(),
-  dpdp_consent: z.boolean().optional(),
+  dpdp_consent: z.literal(true, { error: 'Please accept the privacy policy and terms.' }),
 });
 
 export const orderAdminUpdateSchema = z.object({
@@ -341,6 +341,8 @@ export const reviewSchema = z.object({
 export const newsletterSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address').max(160),
 });
+
+export const newsletterSubscribeSchema = newsletterSchema.extend({ consent: z.literal(true, { error: 'Please consent to newsletter emails.' }) });
 
 export const storeSettingsSchema = z.object({
   store_name: z.string().trim().min(2).max(80).optional(),

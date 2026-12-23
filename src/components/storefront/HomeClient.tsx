@@ -26,6 +26,7 @@ export default function HomeClient({ initialProducts, initialCategories }: HomeC
 
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [subscribing, setSubscribing] = useState(false);
+  const [newsletterConsent, setNewsletterConsent] = useState(false);
 
   const featuredList = products.filter((p) => p.is_featured);
   const featured = (featuredList.length > 0 ? featuredList : products).slice(0, 4);
@@ -35,13 +36,13 @@ export default function HomeClient({ initialProducts, initialCategories }: HomeC
 
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newsletterEmail.trim()) return;
+    if (!newsletterEmail.trim() || !newsletterConsent) return;
     setSubscribing(true);
     try {
       const res = await fetch('/api/newsletter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: newsletterEmail }),
+        body: JSON.stringify({ email: newsletterEmail, consent: newsletterConsent }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -49,6 +50,7 @@ export default function HomeClient({ initialProducts, initialCategories }: HomeC
       } else {
         pushToast(json.message || 'Subscribed to Veloura Privé!');
         setNewsletterEmail('');
+        setNewsletterConsent(false);
       }
     } catch {
       pushToast('Network error while subscribing', 'error');
@@ -283,7 +285,7 @@ export default function HomeClient({ initialProducts, initialCategories }: HomeC
           <p className="text-ivory/80 mb-8 text-sm md:text-base">
             Join our private list for early access to limited drops and receive 10% off your first order with code <span className="text-gold font-semibold">VELOURA10</span>.
           </p>
-          <form onSubmit={handleSubscribe} className="flex flex-col sm:flex-row gap-3">
+          <form onSubmit={handleSubscribe} className="flex flex-col gap-3">
             <input
               type="email"
               required
@@ -293,7 +295,8 @@ export default function HomeClient({ initialProducts, initialCategories }: HomeC
               placeholder="Enter your email address"
               className="flex-1 bg-white/10 border border-ivory/20 rounded-[12px] px-4 py-3 text-ivory placeholder-ivory/50 focus:outline-none focus:border-gold"
             />
-            <Button type="submit" variant="primary" disabled={subscribing}>
+            <label className="flex items-center gap-2 text-sm text-ivory/80 text-left"><input type="checkbox" required checked={newsletterConsent} onChange={(e) => setNewsletterConsent(e.target.checked)} /> I agree to receive newsletter emails and can unsubscribe at any time.</label>
+            <Button type="submit" variant="primary" disabled={subscribing || !newsletterConsent}>
               {subscribing ? 'Joining...' : 'Subscribe'}
             </Button>
           </form>

@@ -6,6 +6,7 @@ import {
   orderCreateSchema,
   sanitizeDbError,
   verifySameOrigin,
+  validateUploadedImage,
 } from '@/lib/security';
 import {
   getOptionalUser,
@@ -87,7 +88,24 @@ export async function POST(req: Request) {
   }
 
   try {
-    const raw = await req.json();
+    const length = Number(req.headers.get('content-length') || 0);
+    if (length > 4_400_000) return NextResponse.json({ error: 'Checkout payload too large.' }, { status: 413 });
+    let raw: unknown;
+    let proof: Awaited<ReturnType<typeof validateUploadedImage>> | undefined;
+    if (req.headers.get('content-type')?.startsWith('multipart/form-data')) {
+      const form = await req.formData();
+      const order = form.get('order');
+      if (typeof order !== 'string' || order.length > 100_000) return NextResponse.json({ error: 'Invalid checkout payload.' }, { status: 400 });
+      raw = JSON.parse(order);
+      const file = form.get('proof');
+      if (file !== null) {
+        if (typeof file === 'string' || file.size > 4 * 1024 * 1024) return NextResponse.json({ error: 'Payment screenshot must be under 4 MB.' }, { status: 400 });
+        proof = await validateUploadedImage(file);
+        if (!proof.ok || !proof.buffer || !proof.extension) return NextResponse.json({ error: proof.error || 'Invalid image.' }, { status: 400 });
+      }
+    } else {
+      raw = await req.json();
+    }
     const parsed = orderCreateSchema.safeParse(raw);
     if (!parsed.success) {
       return NextResponse.json(
@@ -98,6 +116,7 @@ export async function POST(req: Request) {
 
     const { user } = await getOptionalUser(req);
     const { items, shipping, coupon_code, payment_proof_url, customer_email } = parsed.data;
+    if (payment_proof_url) return NextResponse.json({ error: 'Submit payment screenshot with checkout, not a file reference.' }, { status: 400 });
     const emailToSave = customer_email || shipping.email || user?.email || null;
 
     // Invoke hardened create_secure_order exclusively via server-side service_role client
@@ -106,7 +125,7 @@ export async function POST(req: Request) {
       p_items: items,
       p_shipping: shipping,
       p_coupon_code: coupon_code || null,
-      p_payment_proof_url: payment_proof_url || null,
+      p_payment_proof_url: null,
       p_customer_email: emailToSave,
     });
 
@@ -117,6 +136,30 @@ export async function POST(req: Request) {
     }
 
     const created = rpcRows[0] as { order_id: string; order_number: string; total_amount: number };
+    // Only a successfully created order can cause a proof object to be stored.
+    let warning: string | undefined;
+    let paymentStatus = 'Unpaid';
+    if (proof?.buffer && proof.extension) {
+      const path = `proofs/${created.order_id}.${proof.extension}`;
+      try {
+        const bucket = adminClient.storage.from('payment-proofs');
+        const { error: uploadError } = await bucket.upload(path, proof.buffer, {
+          contentType: proof.contentType, upsert: false, cacheControl: '0',
+        });
+        if (uploadError) throw uploadError;
+        const { data: updated, error: updateError } = await adminClient.from('orders')
+          .update({ payment_proof_url: path, payment_status: 'Pending Review' })
+          .eq('id', created.order_id).eq('payment_status', 'Unpaid').select('id').maybeSingle();
+        if (updateError || !updated) {
+          // Do not retry creating the order. Best-effort removal of unlinked object.
+          await bucket.remove([path]);
+          throw updateError || new Error('Proof link failed');
+        }
+        paymentStatus = 'Pending Review';
+      } catch {
+        warning = 'Order placed. Payment screenshot could not be saved; share it with support using your order number.';
+      }
+    }
     if (emailToSave) {
       await sendOrderConfirmationEmail(emailToSave, created.order_number || created.order_id, created.total_amount);
     }
@@ -124,11 +167,13 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         success: true,
+        warning,
         order: {
           id: created.order_id,
           order_number: created.order_number,
           total: created.total_amount,
           status: 'Pending Verification',
+          payment_status: paymentStatus,
         },
       },
       { status: 201 }

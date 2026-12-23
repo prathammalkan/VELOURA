@@ -114,3 +114,6 @@ npm run build
 
 * Disclosure Policy: [SECURITY.md](./SECURITY.md)
 * License: [MIT](./LICENSE)
+
+### Security migration 03 and deployment gate
+Apply `supabase/migrations/03_checkout_write_boundary.sql` after migrations 00–02, then deploy the updated app together. The migration blocks direct browser order/newsletter inserts; both go through rate-limited server routes. Newsletter signup requires explicit consent and records its timestamp. Checkout requires explicit consent; an optional screenshot (up to 4 MiB) is sent in the same request and stored privately only after a successful order RPC, under that order's ID. The old standalone payment-upload path is disabled. If screenshot storage fails, the order still exists as unpaid; the UI gives a warning instead of asking users to place a second order. The Supabase service role remains required on the server. Do not use the old app with migration 03: existing clients must refresh. Verify effective grants, anonymous and authenticated direct insert rejection, valid checkout (including proof attachment), storage ACLs, and notification behavior against a disposable Supabase project before production. Existing orphaned objects require authorized retention review; no production files are deleted by this migration.

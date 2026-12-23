@@ -5,7 +5,7 @@ const MAX_BYTES = 5 * 1024 * 1024;
 
 export async function uploadImage(
   file: File,
-  purpose: 'product-asset' | 'store-asset' | 'payment-proof' = 'product-asset',
+  purpose: 'product-asset' | 'store-asset' = 'product-asset',
   accessToken?: string
 ): Promise<{ url?: string; error?: string }> {
   if (!ALLOWED_TYPES.has(file.type)) {
