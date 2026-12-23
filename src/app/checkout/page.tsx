@@ -16,7 +16,6 @@ import {
   useSettingsStore,
   useToastStore,
 } from '@/lib/store';
-import { uploadImage } from '@/lib/supabase/storage';
 import type { ShippingDetails } from '@/lib/types';
 
 export default function Checkout() {
@@ -133,6 +132,7 @@ export default function Checkout() {
   };
 
   const handleCreateOrder = async () => {
+    if (file && file.size > 4 * 1024 * 1024) { setError('Payment screenshot must be under 4 MB.'); return; }
     if (!file) {
       const proceedWithoutProof = window.confirm(
         'No UPI payment screenshot is attached. Your order will be marked Unpaid until you share proof via WhatsApp. Place order anyway?'
@@ -143,21 +143,11 @@ export default function Checkout() {
     setError('');
     setLoading(true);
     try {
-      let paymentProofPath: string | null = null;
-
-      if (file) {
-        const uploaded = await uploadImage(file, 'payment-proof');
-        if (uploaded.error) {
-          throw new Error(`Payment screenshot error: ${uploaded.error}`);
-        }
-        paymentProofPath = uploaded.url || null;
-      }
-
-      const { data: orderData, error: orderError } = await createOrder({
+      const { data: orderData, error: orderError, warning } = await createOrder({
         items,
         shipping: details,
         coupon_code: couponCode,
-        payment_proof_url: paymentProofPath,
+        paymentProof: file,
         customer_email: details.email?.trim() || user?.email || null,
         dpdp_consent: dpdpConsent,
       });
@@ -172,7 +162,7 @@ export default function Checkout() {
       clearCart();
       void fetchProducts();
       setStep(3);
-      pushToast('Order placed! Pending payment verification.');
+      pushToast(warning || 'Order placed! Pending payment verification.', warning ? 'error' : undefined);
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Something went wrong';
       setError(msg);
@@ -396,7 +386,7 @@ export default function Checkout() {
 
             <div className="border-2 border-dashed border-blush/50 rounded-2xl p-6 mb-6 bg-ivory/40">
               <label htmlFor="payment-proof-upload" className="flex items-center gap-2 text-primary font-medium mb-3 text-sm">
-                <Upload className="w-4 h-4 text-gold" /> Upload Payment Screenshot (JPEG, PNG, WebP • Max 5MB)
+                <Upload className="w-4 h-4 text-gold" /> Upload Payment Screenshot (JPEG, PNG, WebP • Max 4MB)
               </label>
               <input
                 id="payment-proof-upload"

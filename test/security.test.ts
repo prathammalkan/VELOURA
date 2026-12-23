@@ -7,6 +7,7 @@ import {
   getClientIp,
   isSafeImageUrl,
   orderCreateSchema,
+  newsletterSubscribeSchema,
   PAYMENT_PROOF_PATH_REGEX,
   reviewSchema,
   sanitizeDbError,
@@ -161,14 +162,22 @@ describe('zod schemas', () => {
   };
 
   it('accepts a valid order and rejects an empty cart', () => {
-    const ok = orderCreateSchema.safeParse({ items: [{ id: 'p1', quantity: 2 }], shipping });
+    const ok = orderCreateSchema.safeParse({ items: [{ id: 'p1', quantity: 2 }], shipping, dpdp_consent: true });
     expect(ok.success).toBe(true);
     const empty = orderCreateSchema.safeParse({ items: [], shipping });
     expect(empty.success).toBe(false);
   });
 
+  it('requires explicit consent at the checkout and newsletter boundaries', () => {
+    const order = { items: [{ id: 'p1', quantity: 1 }], shipping };
+    expect(orderCreateSchema.safeParse(order).success).toBe(false);
+    expect(orderCreateSchema.safeParse({ ...order, dpdp_consent: false }).success).toBe(false);
+    expect(newsletterSubscribeSchema.safeParse({ email: 'test@example.com' }).success).toBe(false);
+    expect(newsletterSubscribeSchema.safeParse({ email: 'test@example.com', consent: true }).success).toBe(true);
+  });
+
   it('bounds item quantity to prevent abuse', () => {
-    const tooMany = orderCreateSchema.safeParse({ items: [{ id: 'p1', quantity: 51 }], shipping });
+    const tooMany = orderCreateSchema.safeParse({ items: [{ id: 'p1', quantity: 51 }], shipping, dpdp_consent: true });
     expect(tooMany.success).toBe(false);
   });
 

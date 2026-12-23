@@ -2,12 +2,11 @@ import { NextResponse } from 'next/server';
 import {
   checkDistributedRateLimit,
   getClientIp,
-  newsletterSchema,
+  newsletterSubscribeSchema,
   sanitizeDbError,
   verifySameOrigin,
 } from '@/lib/security';
 import {
-  createSupabaseForRequest,
   recordAuditLog,
   requireAdmin,
   tryCreateAdminClient,
@@ -43,7 +42,7 @@ export async function POST(req: Request) {
 
   try {
     const raw = await req.json();
-    const parsed = newsletterSchema.safeParse(raw);
+    const parsed = newsletterSubscribeSchema.safeParse(raw);
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || 'Please enter a valid email address.' },
@@ -54,46 +53,16 @@ export async function POST(req: Request) {
     const normalizedEmail = parsed.data.email.toLowerCase();
     const adminClient = tryCreateAdminClient();
 
-    if (adminClient) {
-      const { error } = await adminClient
-        .from('newsletter_subscribers')
-        .upsert(
-          { email: normalizedEmail, status: 'subscribed', unsubscribed_at: null },
-          { onConflict: 'email' }
-        );
-
-      if (error) {
-        return NextResponse.json(
-          { error: sanitizeDbError(error, 'Could not subscribe at this moment.') },
-          { status: 500 }
-        );
-      }
-
-      return NextResponse.json({
-        success: true,
-        message: 'Welcome to Veloura Privé. Enjoy 10% off with VELOURA10!',
-      });
+    if (!adminClient) {
+      return NextResponse.json({ error: 'Newsletter service requires server configuration.' }, { status: 503 });
     }
-
-    // Fallback when service_role is not configured: use INSERT-only and handle duplicate email cleanly
-    const { supabase } = await createSupabaseForRequest(req);
-    const { error } = await supabase
-      .from('newsletter_subscribers')
-      .insert({ email: normalizedEmail, status: 'subscribed' });
-
+    const { error } = await adminClient.from('newsletter_subscribers').upsert(
+      { email: normalizedEmail, status: 'subscribed', unsubscribed_at: null, consent_at: new Date().toISOString() },
+      { onConflict: 'email' }
+    );
     if (error) {
-      if (error.code === '23505') {
-        return NextResponse.json({
-          success: true,
-          message: 'You are already part of Veloura Privé. Use code VELOURA10 for 10% off!',
-        });
-      }
-      return NextResponse.json(
-        { error: sanitizeDbError(error, 'Could not complete newsletter subscription.') },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: sanitizeDbError(error, 'Could not subscribe at this moment.') }, { status: 500 });
     }
-
     return NextResponse.json({ success: true, message: 'Welcome to Veloura Privé. Enjoy 10% off with VELOURA10!' });
   } catch (err) {
     return NextResponse.json({ error: sanitizeDbError(err, 'Subscription failed') }, { status: 500 });

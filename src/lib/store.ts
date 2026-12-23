@@ -366,10 +366,10 @@ interface OrderStore {
     items: CartItem[];
     shipping: ShippingDetails;
     coupon_code?: string | null;
-    payment_proof_url?: string | null;
+    paymentProof?: File | null;
     customer_email?: string | null;
     dpdp_consent?: boolean;
-  }) => Promise<{ data?: Order; error?: string }>;
+  }) => Promise<{ data?: Order; error?: string; warning?: string }>;
   updateOrder: (
     id: string,
     updates: Partial<Pick<Order, 'status' | 'payment_status' | 'tracking_number' | 'admin_notes'>>
@@ -402,29 +402,27 @@ export const useOrderStore = create<OrderStore>((set) => ({
   },
   createOrder: async (payload) => {
     const token = await useAuthStore.getState().getAccessToken();
-    const headers: HeadersInit = { 'Content-Type': 'application/json' };
+    const headers: HeadersInit = {};
     if (token) headers.Authorization = `Bearer ${token}`;
+    const form = new FormData();
+    form.set('order', JSON.stringify({
+      items: payload.items.map((i) => ({ id: i.id, quantity: i.quantity })),
+      shipping: payload.shipping,
+      coupon_code: payload.coupon_code || null,
+      customer_email: payload.customer_email || null,
+      dpdp_consent: payload.dpdp_consent === true,
+    }));
+    if (payload.paymentProof) form.set('proof', payload.paymentProof);
 
     try {
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          items: payload.items.map((i) => ({ id: i.id, quantity: i.quantity })),
-          shipping: payload.shipping,
-          coupon_code: payload.coupon_code || null,
-          payment_proof_url: payload.payment_proof_url || null,
-          customer_email: payload.customer_email || null,
-          dpdp_consent: payload.dpdp_consent ?? true,
-        }),
-      });
+      const res = await fetch('/api/orders', { method: 'POST', headers, body: form });
       const json = await res.json();
       if (!res.ok) {
         return { error: json.error || 'Failed to place order' };
       }
       if (json.order) {
         set((s) => ({ orders: [json.order, ...s.orders] }));
-        return { data: json.order };
+        return { data: json.order, warning: json.warning };
       }
       return { error: 'Unexpected server response' };
     } catch (err) {
